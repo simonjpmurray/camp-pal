@@ -1,6 +1,5 @@
-const CACHE_NAME = 'campfire-v4'
+const CACHE_NAME = 'campfire-v5'
 const OFFLINE_URLS = [
-  '/',
   '/offline.html',
   '/manifest.json',
   '/icons/icon-192.png',
@@ -54,7 +53,7 @@ self.addEventListener('fetch', (event) => {
     return
   }
   if (url.pathname !== '/') return
-  event.respondWith(fetch(request).catch(() => caches.match(request)))
+  event.respondWith(fetch(request).catch(() => caches.match('/offline.html')))
 })
 
 // Push notifications

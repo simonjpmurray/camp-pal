@@ -12,35 +12,34 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 npm run dev      # Next.js dev server (Turbopack) on :3000
 npm run build    # Production build
 npm run start    # Production server
-npm run lint     # ESLint (no tests configured)
+npm run lint     # ESLint
+node --test tests/*.test.mjs
 ```
 
-No test runner is set up. Type-checking happens via `tsc` implicitly through `next build`; for a faster check run `npx tsc --noEmit`.
+Use Node 22.18+ or Node 24 for the TypeScript tests. Type-checking happens via `tsc` implicitly through `next build`; for a faster check run `npx tsc --noEmit`.
 
 Path alias `@/*` resolves to the repo root (e.g. `@/lib/supabase/server`).
 
 ## Architecture
 
-### Anonymous-first auth
+### Organiser accounts and guest invitations
 
-The app is **friction-free by default**: there is no login wall. `components/auth/AnonymousAuth.tsx` (mounted in `app/layout.tsx`) calls `supabase.auth.signInAnonymously()` on first load for any visitor without a session, then `router.refresh()` so server components re-render with the new session. Every visitor gets a real `auth.uid()` with an `is_anonymous: true` JWT claim, so all RLS policies keyed on `auth.uid()` keep working unchanged.
+Only joining an invitation starts an anonymous session, via `ensureVisitorSession()`. The guest's display name is saved by `update_my_profile`. Keep `public.users.email` nullable. Anonymous guests can join, chat and pack. Earlier guest organisers can still manage their existing trips.
 
-Consequences to keep in mind:
-- **`public.users.email` is nullable.** Anonymous users have no email. `handle_new_user()` mirrors a null email and an empty name; `DisplayNamePrompt.tsx` (also in the layout) then asks anonymous users what to call them and writes via the `update_my_profile` RPC. Don't reintroduce a NOT NULL on `email` — it would make `signInAnonymously()` fail at the trigger.
-- **`/login` is repurposed as "Save your access".** It detects three states client-side: anonymous → upgrade form (`updateUser({email,password})` or `linkIdentity({provider:'google'})`, same UUID, no data loss); non-anonymous → "you're all set"; signed-out → the original email/Google login form.
-- **Sign-out is hidden for anonymous users** in `AppNav` (it would orphan their trips) — replaced with a "Save your access" link.
-- Requires the **Anonymous Sign-ins** provider toggled on in the Supabase dashboard (Authentication → Providers). Without it, `signInAnonymously()` errors — `AnonymousAuth` logs this to the console.
+Creating a trip requires a permanent account. Check the user on the server in the new trip layout and action. The INSERT policy in Supabase also checks the signed is_anonymous claim and the creator ID. Run `tests/organiser-accounts.sql` against a disposable local Supabase database after loading the schema to verify the rule.
 
-### Middleware lives in `proxy.ts`, not `middleware.ts`
+The signup form at `/login?mode=signup` uses signUp only without an existing user. For guests, link an email with updateUser, verify the address and then set a password, or link Google with linkIdentity. Keep the same user ID throughout. Guest trips cannot be automatically merged into a different existing account. Check membership and ownership before switching sessions, including in the callback.
 
-Next 16 renamed the convention from `middleware.ts` to `proxy.ts`. `middleware.ts` still works but emits a deprecation warning at build time. The file at the repo root refreshes Supabase auth cookies on every request via `@supabase/ssr`. It **no longer redirects unauthenticated users** (anonymous sign-in covers that); its only redirect now sends *non-anonymous* users away from `/login` to `/dashboard`. Edit this file when changing cookie behaviour or `/login` steering.
+### Middleware lives in `proxy.ts`
+
+The proxy refreshes Supabase cookies. The login page handles routing after authentication, including the password step for recovery and guest upgrades.
 
 ### Two Supabase clients, three keys
 
 - `lib/supabase/client.ts` → `createClient()` for **client components** (browser, anon key).
 - `lib/supabase/server.ts` → `createClient()` for **server components / route handlers** (cookie-aware anon key). Also exports `createAdminClient()` which uses `SUPABASE_SERVICE_ROLE_KEY` and bypasses RLS — only call from server code that has already authorised the user.
 
-RLS policies are defined in `supabase/schema.sql` (single-file schema, no migrations dir). Treat that file as the source of truth for tables and access rules.
+RLS policies are defined in `supabase/schema.sql` and versioned in `supabase/migrations/`. Treat that file as the source of truth for tables and access rules.
 
 **RLS gotcha — membership checks go through `is_trip_member()`.** A policy ON `trip_members` that queries `trip_members` directly throws `infinite recursion detected in policy for relation "trip_members"`. All membership tests (on `trips`, `trip_members`, `packing_items`, `item_claims`, `messages`, `weather_cache`) call the `SECURITY DEFINER` function `public.is_trip_member(trip_id, uid)` instead, whose read bypasses RLS and breaks the cycle. Don't write `exists (select 1 from trip_members …)` inside a policy — use the function. Note also the `trips` SELECT policy keeps an `auth.uid() = creator_id` clause so `createTrip` can read the row back via `INSERT … RETURNING` before the membership row exists. Schema changes only take effect once `schema.sql` (or the changed statements) is re-run against the live Supabase DB.
 
@@ -68,7 +67,9 @@ All colours live as CSS variables in `app/globals.css` (`:root` + `.dark`). The 
 
 ### Auth provider setup
 
-Google OAuth is wired in the login UI but requires the provider to be enabled in the Supabase dashboard (Authentication → Providers → Google) with a Google Cloud OAuth Client ID + Secret. The redirect URI must be added to the Google client. There is no code change needed to enable it.
+Enable email, email confirmations and anonymous sign-ins. Set Site URL to `https://campfire.murraylabs.dev` and allow `https://campfire.murraylabs.dev/auth/callback` for the PKCE confirmation, recovery and OAuth flows, including query parameters. Add the equivalent local URL for development. Configure production SMTP and confirm that the signup, change-email and recovery templates use the Supabase confirmation URL. Open email links in the browser that requested them.
+
+Google buttons appear when the project's public Auth settings report Google enabled. Configure the Google Cloud client ID and secret in Supabase, register the Supabase redirect URI in Google Cloud, and enable manual identity linking for guest upgrades. Use a separate Google identity for guest linking if the first is already registered.
 
 ## Security pipeline
 

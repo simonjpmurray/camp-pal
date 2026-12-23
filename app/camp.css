@@ -351,3 +351,59 @@
   .timing>div+div {padding-left:12px}
   .camp-tools {gap:6px}
 }
+
+/* Account entry and the optional guest upgrade */
+.home-account a {display:inline-flex;align-items:center;min-height:44px}
+.home-account .secondary {padding:10px 16px;min-height:42px}
+.guest-save {display:flex;align-items:center;gap:14px;justify-content:space-between;margin:0 0 24px;padding:20px 24px;background:var(--tint);border-radius:var(--radius)}
+.guest-save strong {font-weight:850;font-size:1.07rem}
+.guest-save p {color:var(--muted-text);font-size:.94rem;margin-top:3px}
+.guest-save .secondary {background:var(--canvas-raised);flex-shrink:0}
+.account-screen main {width:min(960px,calc(100% - 64px));margin:auto;min-height:calc(100dvh - 84px);display:grid;align-content:center;padding:44px 0 72px}
+.account-screen .panel.account-panel {display:grid;grid-template-columns:46% 1fr;padding:0;overflow:hidden;box-shadow:0 16px 54px #0e2d2410}
+.account-scene {border-radius:0;background-position:81% center;align-items:end;padding:38px;min-height:492px}
+.account-scene:before {background:linear-gradient(0deg,#082622 0%,#082622db 18%,#08262200 53%)}
+.account-scene p {font-size:clamp(1.7rem,3.5vw,2.7rem);letter-spacing:-.05em;line-height:1.06;font-weight:900}
+.account-scene em {color:#ffdaa6}
+.account-content,.account-content form {display:flex;flex-direction:column;justify-content:center;gap:16px;min-width:0}
+.account-content {padding:clamp(30px,4.2vw,56px)}
+.account-content h1 {font-size:clamp(1.95rem,3.6vw,2.5rem);letter-spacing:-.045em}
+.account-content h1+p {margin-top:-7px}
+.account-content p {color:var(--muted-text);font-weight:550}
+.account-content label,.password-label {font-size:.925rem;font-weight:800}
+.account-content input {display:block;width:100%;margin-top:6px;border-radius:12px;border:1px solid var(--hairline-strong);min-height:48px;padding:10px 14px;background:var(--canvas);font-weight:550;font-size:1rem}
+.account-content input:focus {outline:2px solid var(--ember);outline-offset:1px}
+.account-content input::placeholder {color:var(--muted-text)}
+.account-content form {margin-top:6px}
+.account-content .primary {margin-top:6px}
+.account-note,.account-icon {color:var(--leaf-text);background:var(--tint);border-radius:13px;padding:12px}
+.account-icon {width:52px;height:52px}
+.account-note {display:flex;align-items:center;gap:10px;font-weight:700;font-size:.925rem}
+.account-note svg {flex-shrink:0}
+.password-field {position:relative}
+.password-field input {padding-right:48px}
+.password-field button {display:grid;place-items:center;position:absolute;inset:0 0 0 auto;width:46px;color:var(--muted-text)}
+.password-label {display:flex;align-items:center;justify-content:space-between;gap:8px}
+.account-link {color:var(--ember);font-weight:800;text-underline-offset:3px}
+.account-link:hover {text-decoration:underline}
+.account-content>.account-link,.account-switch {text-align:center;font-size:.95rem;padding:5px 0}
+@media(max-width:740px) {
+  .account-screen main {width:min(460px,calc(100% - 30px));min-height:0;padding:20px 0 40px}
+  .account-screen main .panel.account-panel {grid-template-columns:1fr;padding:0}
+  .account-scene {min-height:clamp(110px,31vw,150px);background-position:78% 52%;padding:0}
+  .account-scene>p,.account-scene:before {display:none}
+  .account-content {padding:24px 21px;gap:13px}
+  .account-content form {gap:13px}
+  .account-content p {font-size:.95rem}
+  .guest-save {flex-direction:column;align-items:stretch;padding:18px}
+  .home-account .secondary {min-height:40px;padding:9px 11px;font-size:.87rem}
+  .camp-header .camp-wrap:has(.home-account .secondary+.trips-link) {flex-wrap:wrap;padding:9px 0}
+  .home-account:has(.secondary+.trips-link) {width:100%;justify-content:space-between}
+  .home-account .secondary+.trips-link {position:absolute;top:8px;right:16px}
+  .home-account:has(.secondary+.trips-link) .secondary {flex:1}
+  .home-account:has(.secondary+.trips-link) a:first-child {flex:1;justify-content:center}
+}
+@media(max-width:355px) {
+  .camp-header .camp-wrap:has(.home-account) {flex-wrap:wrap;padding:9px 0}
+  .home-account {justify-content:space-between;width:100%}
+}

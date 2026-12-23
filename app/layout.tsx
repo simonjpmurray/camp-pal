@@ -18,8 +18,7 @@ const spaceMono = Space_Mono({
   weight: ['400', '700'],
   display: 'swap',
 })
-import { AnonymousAuth } from '@/components/auth/AnonymousAuth'
-import { DisplayNamePrompt } from '@/components/auth/DisplayNamePrompt'
+import { OfflineIdentity } from '@/components/auth/OfflineIdentity'
 
 export const metadata: Metadata = {
   title: 'CampFire — Plan your adventure together',
@@ -62,8 +61,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <script dangerouslySetInnerHTML={{ __html: darkModeScript }} />
       </head>
       <body className="min-h-full flex flex-col">
-        <AnonymousAuth />
-        <DisplayNamePrompt />
+        <OfflineIdentity />
         {children}
         <Analytics />
       </body>

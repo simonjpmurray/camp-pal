@@ -8,7 +8,7 @@ export function createClient() {
   )
 }
 
-// The app shell and a fast tap on Join can request the first session together.
+// A double tap on Join should only start one guest session.
 // Share only the pending request so a later sign-out or account switch is respected.
 async function startSession() {
   const { auth } = createClient()

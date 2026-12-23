@@ -53,10 +53,13 @@ export default function AppNav() {
             <a href="https://www.decathlon.co.uk/" target="_blank" rel="noopener noreferrer"><ExternalLink />Decathlon</a>
             <a href="https://www.alltrails.com/" target="_blank" rel="noopener noreferrer"><ExternalLink />AllTrails</a>
             {anonymous === false ? <button onClick={async () => {
-              await createClient().auth.signOut()
+              const auth = createClient().auth
+              const { data: { user } } = await auth.getUser()
+              if (user?.is_anonymous !== false) return router.refresh()
+              await auth.signOut({ scope: 'local' })
               router.push('/')
               router.refresh()
-            }}><LogOut />Sign out</button> : <Link href="/login"><Mail />Save your access</Link>}
+            }}><LogOut />Sign out</button> : <Link href="/login?mode=signup"><Mail />Create account</Link>}
           </div>
         </details>
       </div>

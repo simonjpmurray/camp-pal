@@ -2,15 +2,21 @@ import Link from 'next/link'
 import { ArrowUpRight, Backpack, MapPin, MessagesSquare, Plus } from 'lucide-react'
 import Brand from '@/components/ui/Brand'
 import JoinInvite from '@/components/trips/JoinInvite'
+import { createClient } from '@/lib/supabase/server'
 
-export default function LandingPage() {
+export default async function LandingPage() {
+  const supabase = await createClient()
+  const { data: { user } } = await supabase.auth.getUser()
   return <div className="camp-shell">
     <header className="camp-header"><div className="camp-wrap">
       <Brand />
-      <div className="camp-tools">
-        <Link href="/login?mode=signin">Sign in</Link>
-        <Link className="trips-link" href="/dashboard">My trips <ArrowUpRight size={16} /></Link>
-      </div>
+      <nav className="camp-tools home-account" aria-label="Account">
+        {(!user || user.is_anonymous) && <>
+          <Link href="/login?mode=signin">Sign in</Link>
+          <Link className="secondary" href="/login?mode=signup">Create account</Link>
+        </>}
+        {user && <Link className="trips-link" href="/dashboard">My trips <ArrowUpRight size={16} /></Link>}
+      </nav>
     </div></header>
     <main className="camp-wrap camp-home">
       <div className="camp-scene home-scene">

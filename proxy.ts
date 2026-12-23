@@ -23,23 +23,8 @@ export async function proxy(request: NextRequest) {
     }
   )
 
-  const { data: { user } } = await supabase.auth.getUser()
-  const { pathname } = request.nextUrl
-
-  // No protected-route redirect anymore: anonymous sign-ins (handled client-side
-  // by <AnonymousAuth />) mean every visitor gets a session, so /dashboard,
-  // /trips and /profile are reachable without a login wall. This middleware now
-  // only refreshes Supabase auth cookies (above) and steers /login.
-
-  // Only fully-signed-up users are bounced off /login to the dashboard.
-  // Anonymous users are sent there deliberately to "Save your access", so they
-  // must be allowed through.
-  if (pathname === '/login' && user && !user.is_anonymous) {
-    const dashboardUrl = request.nextUrl.clone()
-    dashboardUrl.pathname = '/dashboard'
-    return NextResponse.redirect(dashboardUrl)
-  }
-
+  // Refresh only. The login page handles recovery and verified account routing.
+  await supabase.auth.getUser()
   return supabaseResponse
 }
 

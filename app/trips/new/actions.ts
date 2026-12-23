@@ -3,6 +3,7 @@
 import { travelDetails, type TravelInput } from '@/lib/trip-brief'
 import { createClient } from '@/lib/supabase/server'
 import { regenerateTripPacking } from '@/lib/trip-packing'
+import { canOrganise } from '@/lib/account'
 import { nanoid } from 'nanoid'
 import { redirect } from 'next/navigation'
 
@@ -50,7 +51,7 @@ export async function createTrip(input: CreateTripInput): Promise<CreateTripResu
 
   const supabase = await createClient()
   const { data: { user } } = await supabase.auth.getUser()
-  if (!user) return bad('You must be signed in')
+  if (!user || !canOrganise(user)) return bad('Create an account or sign in to organise a trip.')
 
   const inviteCode = nanoid(10)
   const { data: trip, error: tripErr } = await supabase

@@ -21,9 +21,10 @@ export default function ProfilePage() {
 
     async function load() {
       const { data: { user } } = await supabase.auth.getUser()
-      // No session yet — <AnonymousAuth /> is still signing the visitor in.
-      // Don't bounce to /login; wait for onAuthStateChange to fire below.
-      if (!user) return
+      if (!user) {
+        if (!cancelled) window.location.replace('/login?mode=signin&redirectTo=/profile')
+        return
+      }
 
       setIsAnonymous(!!user.is_anonymous)
 
@@ -76,7 +77,7 @@ export default function ProfilePage() {
 
         {isAnonymous && (
           <Link
-            href="/login"
+            href="/login?mode=signup&redirectTo=/profile"
             className="flex items-start gap-3 rounded-[4px] p-4 mb-5 transition-opacity hover:opacity-90"
             style={{ border: '1.5px dashed rgba(212,84,30,0.4)', background: 'var(--tint-essential)' }}
           >
@@ -84,14 +85,15 @@ export default function ProfilePage() {
               <Mail className="w-4.5 h-4.5 text-white" />
             </div>
             <div>
-              <p className="text-sm font-semibold" style={{ color: 'var(--foreground)' }}>Save your access</p>
+              <p className="text-sm font-semibold" style={{ color: 'var(--foreground)' }}>Create account</p>
               <p className="text-xs text-stone-500 mt-0.5">
-                Add an email or connect Google to reach your trips from another device. Your trips and claims stay attached.
+                Keep your trips and packing progress when you switch devices.
               </p>
             </div>
           </Link>
         )}
 
+        {!isAnonymous && <Link className="account-link inline-block mb-5" href="/login?mode=password&redirectTo=/profile">Change password</Link>}
         <div className="flex items-center justify-between mb-5"><span>Theme</span><DarkModeToggle /></div>
         <form onSubmit={handleSave} className="space-y-5">
           <div className="rounded-[4px] border bg-[var(--canvas-raised)] border-[color:var(--hairline)] p-5 space-y-4">
@@ -117,7 +119,7 @@ export default function ProfilePage() {
                 className="w-full border rounded-[3px] border-[color:var(--hairline-strong)] px-4 py-2.5 text-sm bg-stone-50 text-stone-400 cursor-not-allowed"
               />
               <p className="text-xs text-stone-400 mt-1">
-                {isAnonymous ? 'Add an email via "Save your access" above.' : 'Email cannot be changed here'}
+                {isAnonymous ? 'Add an email via "Create account" above.' : 'Email cannot be changed here'}
               </p>
             </div>
           </div>

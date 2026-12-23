@@ -38,7 +38,7 @@ export default function JoinClient({ trip, inviteCode }: Props) {
     if (!trip) return
     let active = true
     async function checkProfile() {
-      const { user } = await ensureVisitorSession()
+      const { data: { user } } = await supabase.auth.getUser()
       if (!user || !active) return
       const { data } = await supabase.from('users').select('name').eq('id', user.id).maybeSingle()
       if (active) setProfileName(data?.name?.trim() || '')
@@ -107,6 +107,7 @@ export default function JoinClient({ trip, inviteCode }: Props) {
               {joining ? 'Joining…' : 'Join the trip'} <ArrowRight size={18} />
             </button>
             <p>Join to see the exact map pin, your packing list and group chat.</p>
+            {!profileName && <Link className="account-link" href={'/login?mode=signin&redirectTo=/join/' + encodeURIComponent(inviteCode)}>Already have an account? Sign in</Link>}
           </form>
         </div>
       </> : <section className="panel invalid-invite">

@@ -1,4 +1,5 @@
 import { createClient } from '@/lib/supabase/server'
+import { redirect } from 'next/navigation'
 import Link from 'next/link'
 import AppNav from '@/components/ui/AppNav'
 import { WelcomeToast } from '@/components/ui/WelcomeToast'
@@ -9,18 +10,13 @@ import { MapPin, Calendar, Users, Plus, ChevronRight } from 'lucide-react'
 export default async function DashboardPage() {
   const supabase = await createClient()
   const { data: { user } } = await supabase.auth.getUser()
-  // No redirect when there's no session yet: a brand-new visitor may hit this
-  // before <AnonymousAuth /> has signed them in client-side. We render the empty
-  // state and <AnonymousAuth /> calls router.refresh() once the session exists,
-  // re-running this with their (initially empty) trip list.
-  const userId = user?.id ?? null
+  if (!user) redirect('/login?mode=signin')
+  const userId = user.id
 
-  const { data: memberships, error: membershipError } = userId
-    ? await supabase
-        .from('trip_members')
-        .select('trip_id, role')
-        .eq('user_id', userId)
-    : { data: null, error: null }
+  const { data: memberships, error: membershipError } = await supabase
+    .from('trip_members')
+    .select('trip_id, role')
+    .eq('user_id', userId)
 
   const tripIds = memberships?.map(m => m.trip_id) ?? []
 
@@ -85,8 +81,13 @@ export default async function DashboardPage() {
         </div>
         <div className="panel dashboard-join"><JoinInvite /></div>
         {(membershipError || tripError) && <p role="alert">Could not load trips. <a className="underline" href="/dashboard">Retry</a></p>}
-        {!userId && <p>Connecting to your trips…</p>}
-        {userId && !membershipError && !tripError && trips.length === 0 &&
+        {user.is_anonymous && <aside className="guest-save">
+          <div><strong>Keep your trips on every device</strong>
+            <p>Your guest access is saved in this browser. Create an account to keep your trips and packing progress.</p>
+          </div>
+          <Link className="secondary" href="/login?mode=signup">Create account</Link>
+        </aside>}
+        {!membershipError && !tripError && trips.length === 0 &&
           <div className="camp-scene empty-trips"><div className="scene-copy">
             <h2>No trips yet</h2><p>Open an invite above or start a trip for your crew.</p>
           </div></div>}
