@@ -2,6 +2,7 @@
 
 import { useState, useTransition } from 'react'
 import { useRouter } from 'next/navigation'
+import TravelFields from '@/components/trips/TravelFields'
 import AppNav from '@/components/ui/AppNav'
 import LocationPicker from '@/components/map/LocationPicker'
 import { ArrowLeft, Loader2 } from 'lucide-react'
@@ -21,8 +22,10 @@ export default function NewTripPage() {
   const [location, setLocation] = useState<Location | null>(null)
   const [startDate, setStartDate] = useState('')
   const [endDate, setEndDate] = useState('')
+  const [travel, setTravel] = useState({ arrivalTime: '', departureTime: '', meetingPoint: '' })
   const [description, setDescription] = useState('')
   const [error, setError] = useState('')
+  const [createdTripId, setCreatedTripId] = useState<string | null>(null)
   const [isPending, startTransition] = useTransition()
 
   function handleSubmit(e: React.FormEvent) {
@@ -40,10 +43,12 @@ export default function NewTripPage() {
         lng: location.lng,
         startDate,
         endDate,
+        ...travel,
         description,
       })
-      if (result.error && !result.tripId) {
+      if (result.error) {
         setError(result.error)
+        if (result.tripId) setCreatedTripId(result.tripId)
         return
       }
       if (result.tripId) router.push(`/trips/${result.tripId}`)
@@ -51,7 +56,7 @@ export default function NewTripPage() {
   }
 
   return (
-    <div className="flex min-h-screen" style={{ background: 'var(--background)' }}>
+    <div className="camp-shell" style={{ background: 'var(--background)' }}>
       <AppNav />
       <main className="flex-1 mx-auto w-full px-4 sm:px-6 py-6 pb-24 md:pb-6 max-w-3xl">
         <Link href="/dashboard" className="inline-flex items-center gap-1.5 font-mono-data text-[11px] uppercase tracking-widest mb-6 hover:opacity-70 transition-opacity" style={{ color: 'var(--muted-text)' }}>
@@ -61,19 +66,21 @@ export default function NewTripPage() {
 
         <div className="kicker">New trip</div>
         <h1 className="font-display text-4xl font-bold tracking-tight mb-2" style={{ color: 'var(--ink)' }}>Plan a new adventure</h1>
-        <div className="h-[2px] mb-6" style={{ background: 'var(--ink)' }} />
+        <div className="mb-5" />
 
-        <form onSubmit={handleSubmit} className="space-y-6">
+        <form onSubmit={handleSubmit} className="trip-form">
           {error && (
-            <div className="text-sm text-red-700 bg-red-50 border border-red-200 rounded-xl px-4 py-3">
+            <div id="trip-form-error" role="alert" className="text-sm text-red-700 bg-red-50 border border-red-200 rounded-xl px-4 py-3">
               {error}
+              {createdTripId && <p><Link className="underline" href={`/trips/${createdTripId}`}>Open your trip</Link></p>}
             </div>
           )}
 
           {/* Trip name */}
           <div className="rounded-[4px] border bg-[var(--canvas-raised)] border-[color:var(--hairline)] p-5">
-            <label className="block kicker mb-2">Trip name *</label>
+            <label htmlFor="trip-name" className="block kicker mb-2">Trip name *</label>
             <input
+              id="trip-name"
               type="text"
               value={name}
               onChange={e => setName(e.target.value)}
@@ -93,10 +100,12 @@ export default function NewTripPage() {
           {/* Dates */}
           <div className="rounded-[4px] border bg-[var(--canvas-raised)] border-[color:var(--hairline)] p-5">
             <label className="block kicker mb-3">Dates *</label>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="date-grid grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="block text-xs text-stone-500 mb-1">Start</label>
+                <label htmlFor="trip-start" className="block text-xs text-stone-500 mb-1">Start</label>
                 <input
+                  id="trip-start"
+                  aria-describedby={error ? "trip-form-error" : undefined}
                   type="date"
                   value={startDate}
                   onChange={e => setStartDate(e.target.value)}
@@ -105,8 +114,10 @@ export default function NewTripPage() {
                 />
               </div>
               <div>
-                <label className="block text-xs text-stone-500 mb-1">End</label>
+                <label htmlFor="trip-end" className="block text-xs text-stone-500 mb-1">End</label>
                 <input
+                  id="trip-end"
+                  aria-describedby={error ? "trip-form-error" : undefined}
                   type="date"
                   value={endDate}
                   min={startDate}
@@ -119,6 +130,8 @@ export default function NewTripPage() {
           </div>
 
           {/* Description */}
+          <TravelFields value={travel} onChange={setTravel} />
+
           <div className="rounded-[4px] border bg-[var(--canvas-raised)] border-[color:var(--hairline)] p-5">
             <label className="block kicker mb-2">Notes / description</label>
             <textarea
@@ -133,12 +146,12 @@ export default function NewTripPage() {
 
           <button
             type="submit"
-            disabled={isPending}
+            disabled={isPending || !!createdTripId}
             className="w-full flex items-center justify-center gap-2 text-white py-3 rounded-[3px] font-semibold transition-opacity disabled:opacity-60 hover:opacity-90"
             style={{ background: 'var(--ember)' }}
           >
             {isPending && <Loader2 className="w-4 h-4 animate-spin" />}
-            {isPending ? 'Creating trip…' : 'Create trip & build manifest →'}
+            {isPending ? 'Creating trip…' : 'Create trip'}
           </button>
         </form>
       </main>

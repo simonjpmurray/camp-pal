@@ -34,6 +34,12 @@ create table if not exists public.trips (
   created_at timestamptz default now()
 );
 
+-- Local wall-clock times are paired with the existing campsite dates.
+alter table public.trips
+  add column if not exists arrival_time time(0),
+  add column if not exists departure_time time(0),
+  add column if not exists meeting_point varchar(160);
+
 -- Trip members
 create table if not exists public.trip_members (
   id uuid default uuid_generate_v4() primary key,
@@ -198,7 +204,7 @@ create policy "Creators can delete their trips" on public.trips for delete
 -- member inserts are disabled below; callers cannot join by guessing a trip ID.
 create or replace function public.join_trip_by_invite(code text)
 returns void
-language plpgsql security definer set search_path = public as $
+language plpgsql security definer set search_path = public as $$
 declare
   uid uuid := auth.uid();
   target_trip_id uuid;
@@ -219,7 +225,7 @@ begin
     values (target_trip_id, uid, 'member')
     on conflict (trip_id, user_id) do nothing;
 end;
-$;
+$$;
 revoke all on function public.join_trip_by_invite(text) from public;
 grant execute on function public.join_trip_by_invite(text) to authenticated;
 
@@ -352,6 +358,8 @@ create trigger on_auth_user_email_changed
 -- Invite-link preview: a security-definer function so unauthenticated
 -- visitors can see a narrow projection of a trip by its invite code,
 -- without a permissive SELECT policy on `trips` that would leak every row.
+-- PostgreSQL requires recreating the function when its result columns change.
+drop function if exists public.get_trip_by_invite(text);
 create or replace function public.get_trip_by_invite(code text)
 returns table (
   id uuid,
@@ -359,10 +367,14 @@ returns table (
   location_name text,
   start_date date,
   end_date date,
+  arrival_time time,
+  departure_time time,
+  meeting_point text,
   member_count bigint
 )
-language sql security definer set search_path = public as $$
+language sql security definer set search_path = '' as $$
   select t.id, t.name, t.location_name, t.start_date, t.end_date,
+    t.arrival_time, t.departure_time, t.meeting_point::text,
     (select count(*) from public.trip_members tm where tm.trip_id = t.id)
   from public.trips t
   where t.invite_code = code
@@ -487,3 +499,65 @@ drop trigger if exists trg_enforce_priority_override_owner on public.packing_ite
 create trigger trg_enforce_priority_override_owner
   before update on public.packing_items
   for each row execute procedure public.enforce_priority_override_owner();
+
+-- Packing refresh: run this section on existing databases before deploying the app.
+-- Legacy quantities have no recorded baseline, so retain them as manual overrides.
+alter table public.packing_items add column if not exists generated_quantity integer;
+alter table public.packing_items add column if not exists generated_key text;
+create unique index if not exists packing_items_generated_key_unique
+  on public.packing_items(trip_id, generated_key) where generated_key is not null;
+
+create or replace function public.reconcile_trip_packing(
+  p_trip_id uuid, p_lat double precision, p_lng double precision,
+  p_start_date date, p_end_date date, p_items jsonb
+) returns void language plpgsql security invoker set search_path = '' as $$
+declare
+  item jsonb;
+  existing_id uuid;
+begin
+  if auth.uid() is null or not public.is_trip_member(p_trip_id, auth.uid()) then
+    raise exception 'not a trip member';
+  end if;
+  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(p_trip_id::text, 0));
+  if not exists (select 1 from public.trips t where t.id = p_trip_id
+    and t.lat = p_lat and t.lng = p_lng and t.start_date = p_start_date and t.end_date = p_end_date) then
+    raise exception 'trip changed during refresh; please retry';
+  end if;
+  for item in select value from pg_catalog.jsonb_array_elements(p_items) loop
+    select id into existing_id from public.packing_items
+      where trip_id = p_trip_id and not is_custom
+        and (generated_key = item->>'generated_key' or
+          (generated_key is null and category = item->>'category' and name = item->>'name'))
+      order by created_at, id limit 1;
+    if existing_id is null then
+      insert into public.packing_items (trip_id, category, name, quantity, generated_quantity, generated_key,
+        is_custom, item_type, scaled_multiplier, weather_highlight, highlight_reason)
+      values (p_trip_id, item->>'category', item->>'name', (item->>'quantity')::integer,
+        (item->>'quantity')::integer, item->>'generated_key', false, item->>'item_type', item->>'scaled_multiplier',
+        item->>'weather_highlight', item->>'highlight_reason');
+    else
+      update public.packing_items set
+        generated_key = item->>'generated_key',
+        quantity = case when generated_quantity is not null and quantity = generated_quantity
+          then (item->>'quantity')::integer else quantity end,
+        -- Once a manual change is detected, keep the baseline null so a later
+        -- refresh cannot accidentally overwrite that override.
+        generated_quantity = case when generated_quantity is null or quantity <> generated_quantity
+          then null else (item->>'quantity')::integer end,
+        weather_highlight = item->>'weather_highlight', highlight_reason = item->>'highlight_reason'
+      where id = existing_id;
+    end if;
+  end loop;
+end;
+$$;
+revoke all on function public.reconcile_trip_packing(uuid, double precision, double precision, date, date, jsonb) from public, anon;
+grant execute on function public.reconcile_trip_packing(uuid, double precision, double precision, date, date, jsonb) to authenticated;
+
+-- Members may cache weather only for trips they can access.
+drop policy if exists "Trip members can cache weather" on public.weather_cache;
+create policy "Trip members can cache weather" on public.weather_cache for insert
+  with check (public.is_trip_member(trip_id, auth.uid()));
+drop policy if exists "Trip members can update weather cache" on public.weather_cache;
+create policy "Trip members can update weather cache" on public.weather_cache for update
+  using (public.is_trip_member(trip_id, auth.uid()))
+  with check (public.is_trip_member(trip_id, auth.uid()));

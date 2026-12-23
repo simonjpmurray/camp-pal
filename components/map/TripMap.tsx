@@ -21,7 +21,7 @@ export default function TripMap({ lat, lng, locationName }: Props) {
       await import('leaflet/dist/leaflet.css')
       if (cancelled || !mapRef.current) return
 
-      const instance = L.map(mapRef.current).setView([lat, lng], 13)
+      const instance = L.map(mapRef.current, { scrollWheelZoom: false }).setView([lat, lng], 13)
       L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
         attribution: '© OpenStreetMap contributors',
       }).addTo(instance)
@@ -33,10 +33,11 @@ export default function TripMap({ lat, lng, locationName }: Props) {
         iconAnchor: [16, 32],
       })
 
-      L.marker([lat, lng], { icon })
+      const label = document.createElement('span')
+      label.textContent = locationName
+      L.marker([lat, lng], { icon, title: locationName })
         .addTo(instance)
-        .bindPopup(locationName)
-        .openPopup()
+        .bindPopup(label)
 
       map = instance
     }
@@ -52,5 +53,5 @@ export default function TripMap({ lat, lng, locationName }: Props) {
     }
   }, [lat, lng, locationName])
 
-  return <div ref={mapRef} className="w-full h-48 rounded-xl overflow-hidden" />
+  return <div ref={mapRef} className="trip-map w-full h-48 rounded-xl overflow-hidden isolate" />
 }

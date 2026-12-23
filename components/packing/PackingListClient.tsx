@@ -2,28 +2,11 @@
 
 import { useState, useMemo, useCallback, useEffect, useRef } from 'react'
 import { createClient } from '@/lib/supabase/client'
-import type { PackingItem, ItemType, ScaledMultiplier } from '@/types/database'
+import type { PackingItem, WeatherHighlight, ItemType, ScaledMultiplier } from '@/types/database'
 import { CATEGORIES, scaleQuantity } from '@/lib/packing'
-import { Plus, RefreshCw, ChevronDown, Check, Users, User as UserIcon, BarChart3, MessageCircle, Pencil, Tent, Moon, Shirt, CookingPot, Sandwich, Compass, Droplets, Armchair, Backpack, Package } from 'lucide-react'
-import type { LucideIcon } from 'lucide-react'
-import type { WeatherHighlight } from '@/types/database'
-
-// Cartoon-style line icon shown beside each category heading.
-const CATEGORY_ICON: Record<string, LucideIcon> = {
-  'Shelter': Tent,
-  'Sleep': Moon,
-  'Clothing': Shirt,
-  'Kitchen': CookingPot,
-  'Food': Sandwich,
-  'Safety & Navigation': Compass,
-  'Hygiene': Droplets,
-  'Camp Comfort': Armchair,
-  'Extras': Backpack,
-}
-
-function categoryIcon(category: string): LucideIcon {
-  return CATEGORY_ICON[category] ?? Package
-}
+import { groupCoverage, guestKit, byPriority } from '@/lib/packing-progress'
+import { Plus, RefreshCw, ChevronDown, Check, Users, User as UserIcon, BarChart3, MessageCircle, Pencil, Search, Download, Backpack } from 'lucide-react'
+import { categoryIcon } from './category-icons'
 import { Avatar } from '@/components/trips/MemberList'
 
 interface Claim {
@@ -124,6 +107,8 @@ interface Member {
 }
 
 interface Props {
+  initialGroup: boolean
+  offlineTrip: { name: string; location_name: string; lat: number; lng: number; start_date: string; end_date: string }
   tripId: string
   currentUserId: string
   isCreator: boolean
@@ -133,7 +118,7 @@ interface Props {
   nightCount: number
 }
 
-type Filter = 'all' | 'unclaimed' | 'mine' | 'covered'
+type Filter = 'all' | 'unclaimed' | 'needed' | 'mine' | 'covered'
 
 // Priority → row tint + left-accent colour (Field Edition).
 const HIGHLIGHT_COLORS: Record<WeatherHighlight, { bg: string; accent: string }> = {
@@ -304,7 +289,7 @@ function CoverageMeter({ label, covered, total, color }: { label: string; covere
           {covered}<span style={{ color: 'var(--muted-text)' }}>/{total}</span>
         </span>
       </div>
-      <div className="flex h-2 rounded-[2px] overflow-hidden" style={{ background: 'rgba(28,26,23,0.13)' }}>
+      <div className="flex h-2 rounded-[2px] overflow-hidden" style={{ background: 'var(--hairline)' }}>
         <div style={{ flex: pct, background: color, transition: 'flex 0.2s ease' }} />
         <div style={{ flex: 1 - pct }} />
       </div>
@@ -338,11 +323,12 @@ function GroupItemRow({
   const totalClaimed = claims.reduce((s, c) => s + c.quantity_claimed, 0)
   const isCovered = totalClaimed >= item.quantity
   const [editing, setEditing] = useState(false)
-  const [qty, setQty] = useState(myClaim?.quantity_claimed ?? 1)
+  const [qty, setQty] = useState(myClaim?.quantity_claimed ?? Math.max(1, item.quantity - totalClaimed))
   const [note, setNote] = useState(myClaim?.note ?? '')
   const [editingItemQty, setEditingItemQty] = useState(false)
   const [itemQty, setItemQty] = useState(item.quantity)
   const [loading, setLoading] = useState(false)
+  const [claimError, setClaimError] = useState('')
 
   const isScaled = getItemType(item) === 'scaled'
   const suggestedQty = isScaled
@@ -351,34 +337,44 @@ function GroupItemRow({
 
   // Populate the editor from the current claim before opening it.
   function startEdit() {
-    setQty(myClaim?.quantity_claimed ?? 1)
+    setQty(myClaim?.quantity_claimed ?? Math.max(1, item.quantity - totalClaimed))
     setNote(myClaim?.note ?? '')
     setEditing(true)
   }
 
   async function claimItem() {
     setLoading(true)
-    const { data } = await supabase
+    setClaimError('')
+    const { data, error } = await supabase
       .from('item_claims')
       .insert({ item_id: item.id, trip_id: tripId, user_id: currentUserId, quantity_claimed: qty, confirmed: true, note: note.trim() || null })
       .select('*, users(id, name, avatar_url)')
       .single()
-    if (data) onClaimsChange(item.id, [...claims, data as Claim])
-    setEditing(false)
+    if (data) {
+      onClaimsChange(item.id, [...claims, data as Claim])
+      setEditing(false)
+    } else {
+      setClaimError(error?.message ?? 'Could not save your claim. Please retry.')
+    }
     setLoading(false)
   }
 
   async function updateClaim() {
     if (!myClaim) return
     setLoading(true)
-    const { data } = await supabase
+    setClaimError('')
+    const { data, error } = await supabase
       .from('item_claims')
       .update({ quantity_claimed: qty, note: note.trim() || null })
       .eq('id', myClaim.id)
       .select('*, users(id, name, avatar_url)')
       .single()
-    if (data) onClaimsChange(item.id, claims.map(c => c.id === myClaim.id ? data as Claim : c))
-    setEditing(false)
+    if (data) {
+      onClaimsChange(item.id, claims.map(c => c.id === myClaim.id ? data as Claim : c))
+      setEditing(false)
+    } else {
+      setClaimError(error?.message ?? 'Could not save your claim. Please retry.')
+    }
     setLoading(false)
   }
 
@@ -426,6 +422,41 @@ function GroupItemRow({
             {item.quantity > 1 && !editingItemQty && (
               <span className="font-mono-data text-[10px] uppercase tracking-wider" style={{ color: 'var(--muted-text)' }}>×{item.quantity} needed</span>
             )}
+
+          </div>
+
+          {isScaled && (
+            <p className="text-xs mt-1" style={{ color: 'var(--ochre)' }}>
+              Scaled {item.scaled_multiplier ? `(${SCALED_LABEL[item.scaled_multiplier]})` : ''} — suggested {suggestedQty} for {memberCount} {memberCount === 1 ? 'person' : 'people'}, {nightCount} {nightCount === 1 ? 'night' : 'nights'}
+            </p>
+          )}
+
+          {item.highlight_reason && (
+            <p className="text-xs text-stone-500 mt-0.5">{item.highlight_reason}</p>
+          )}
+
+          {/* Claimers */}
+          {claims.length > 0 && (
+            <div className="flex items-center gap-1.5 mt-2 flex-wrap">
+              {claims.map(c => c.users && (
+                <div key={c.id} className="flex items-center gap-1 text-xs rounded-[3px] px-2 py-0.5"
+                  style={{ background: 'var(--canvas-raised)', border: '1px solid var(--hairline)' }}>
+                  <Avatar user={c.users} size="sm" />
+                  <span style={{ color: 'var(--ink)' }}>{c.users.name.split(' ')[0]}</span>
+                  {c.quantity_claimed > 1 && <span style={{ color: 'var(--muted-text)' }}>×{c.quantity_claimed}</span>}
+                </div>
+              ))}
+              <span className="font-mono-data text-[10px] uppercase tracking-wider"
+                style={{ color: isCovered ? 'var(--confirm-green)' : (item.quantity > 1 ? 'var(--signal-red)' : 'var(--muted-text)') }}>
+                {totalClaimed}/{item.quantity} claimed{item.quantity > 1 && totalClaimed < item.quantity ? ` · ${item.quantity - totalClaimed} still needed` : ''}
+              </span>
+            </div>
+          )}
+
+          {/* Claim notes / gear suggestions */}
+          <details className="mt-2">
+            <summary className="text-xs underline cursor-pointer">Notes and item details</summary>
+            <div className="flex flex-wrap gap-2 mt-2">
             <PriorityBadge
               item={item}
               isCreator={isCreator}
@@ -452,18 +483,8 @@ function GroupItemRow({
                 if (data) onItemUpdate(data as PackingItem)
               }}
             />
-          </div>
-
-          {isScaled && (
-            <p className="text-xs mt-1" style={{ color: 'var(--ochre)' }}>
-              Scaled {item.scaled_multiplier ? `(${SCALED_LABEL[item.scaled_multiplier]})` : ''} — suggested {suggestedQty} for {memberCount} {memberCount === 1 ? 'person' : 'people'}, {nightCount} {nightCount === 1 ? 'night' : 'nights'}
-            </p>
-          )}
-
-          {item.highlight_reason && (
-            <p className="text-xs text-stone-500 mt-0.5">{item.highlight_reason}</p>
-          )}
-
+            </div>
+          <ClaimNotes claims={claims} currentUserId={currentUserId} onEditOwnNote={startEdit} />
           {/* Quantity override (creator-only) */}
           {isCreator && (
             <div className="mt-1.5">
@@ -488,26 +509,8 @@ function GroupItemRow({
             </div>
           )}
 
-          {/* Claimers */}
-          {claims.length > 0 && (
-            <div className="flex items-center gap-1.5 mt-2 flex-wrap">
-              {claims.map(c => c.users && (
-                <div key={c.id} className="flex items-center gap-1 text-xs rounded-[3px] px-2 py-0.5"
-                  style={{ background: 'var(--canvas-raised)', border: '1px solid var(--hairline)' }}>
-                  <Avatar user={c.users} size="sm" />
-                  <span style={{ color: 'var(--ink)' }}>{c.users.name.split(' ')[0]}</span>
-                  {c.quantity_claimed > 1 && <span style={{ color: 'var(--muted-text)' }}>×{c.quantity_claimed}</span>}
-                </div>
-              ))}
-              <span className="font-mono-data text-[10px] uppercase tracking-wider"
-                style={{ color: isCovered ? 'var(--confirm-green)' : (item.quantity > 1 ? 'var(--signal-red)' : 'var(--muted-text)') }}>
-                {totalClaimed}/{item.quantity} claimed{item.quantity > 1 && totalClaimed < item.quantity ? ` · ${item.quantity - totalClaimed} left` : ''}
-              </span>
-            </div>
-          )}
 
-          {/* Claim notes / gear suggestions */}
-          <ClaimNotes claims={claims} currentUserId={currentUserId} onEditOwnNote={startEdit} />
+          </details>
         </div>
 
         {/* My claim controls — right-hand column (compact) */}
@@ -550,6 +553,7 @@ function GroupItemRow({
       {/* Full-width editor (drops below the row when editing) */}
       {editing && (
         <div className="mt-3 space-y-2">
+          {claimError && <p role="alert" className="text-sm text-red-700">{claimError}</p>}
           <div className="flex items-center gap-2 flex-wrap">
             <div className="flex items-center gap-1 border border-stone-200 rounded-lg overflow-hidden bg-white">
               <button onClick={() => setQty(q => Math.max(1, q - 1))} className="px-2 py-1 text-stone-500 hover:bg-stone-50">−</button>
@@ -601,22 +605,22 @@ function PersonalItemRow({
   const [editingNote, setEditingNote] = useState(false)
   const [note, setNote] = useState(myClaim?.note ?? '')
 
-  async function confirmMine() {
+  const [saveError, setSaveError] = useState('')
+  async function togglePacked() {
     setLoading(true)
-    const { data } = await supabase
-      .from('item_claims')
-      .insert({ item_id: item.id, trip_id: tripId, user_id: currentUserId, quantity_claimed: 1, confirmed: true })
-      .select('*, users(id, name, avatar_url)')
-      .single()
-    if (data) onClaimsChange(item.id, [...claims, data as Claim])
-    setLoading(false)
-  }
-
-  async function unconfirmMine() {
-    if (!myClaim) return
-    setLoading(true)
-    await supabase.from('item_claims').delete().eq('id', myClaim.id)
-    onClaimsChange(item.id, claims.filter(c => c.id !== myClaim.id))
+    setSaveError('')
+    if (myClaim?.confirmed) {
+      const { error } = await supabase.from('item_claims').delete().eq('id', myClaim.id).select('id').single()
+      if (error) setSaveError('Couldn’t unmark this item. Try again.')
+      else onClaimsChange(item.id, claims.filter(c => c.id !== myClaim.id))
+    } else {
+      const query = myClaim
+        ? supabase.from('item_claims').update({ confirmed: true }).eq('id', myClaim.id)
+        : supabase.from('item_claims').insert({ item_id: item.id, trip_id: tripId, user_id: currentUserId, quantity_claimed: 1, confirmed: true })
+      const { data } = await query.select('*, users(id, name, avatar_url)').single()
+      if (data) onClaimsChange(item.id, [...claims.filter(c => c.id !== myClaim?.id), data as Claim])
+      else setSaveError('Couldn’t mark this item packed. Try again.')
+    }
     setLoading(false)
   }
 
@@ -639,58 +643,19 @@ function PersonalItemRow({
     setLoading(false)
   }
 
-  const colors = HIGHLIGHT_COLORS[effectiveHighlight(item)]
-
+  const essential = effectiveHighlight(item) === 'red'
   return (
-    <div className="rounded-[3px] p-3.5 transition-all"
-      style={{
-        background: colors.bg,
-        border: '1px solid var(--hairline)',
-        borderLeft: `3px solid ${colors.accent === 'transparent' ? 'var(--hairline)' : colors.accent}`,
-      }}>
-      <div className="flex items-start gap-3">
-        <div className="w-5 h-5 mt-0.5 rounded-full border-2 shrink-0 flex items-center justify-center transition-all"
-          style={allConfirmed
-            ? { borderColor: 'var(--confirm-green)', background: 'var(--confirm-green)' }
-            : { borderColor: 'var(--hairline-strong)' }}>
-          {allConfirmed && <Check className="w-3 h-3 text-white" />}
-        </div>
-
-        <div className="flex-1 min-w-0">
-          <div className="flex items-center gap-2 flex-wrap">
-            <span className="text-sm font-semibold" style={{ color: 'var(--ink)' }}>{item.name}</span>
-            <PriorityBadge
-              item={item}
-              isCreator={isCreator}
-              onChange={async (level) => {
-                const prev = item.priority_override
-                onItemUpdate({ ...item, priority_override: level })
-                const { error } = await supabase.rpc('set_item_priority_override', { p_item_id: item.id, p_priority: level })
-                if (error) onItemUpdate({ ...item, priority_override: prev })
-              }}
-            />
-            <ItemTypeBadge
-              item={item}
-              isCreator={isCreator}
-              onTypeChange={async (newType) => {
-                const update: { item_type: ItemType; scaled_multiplier?: ScaledMultiplier | null } = { item_type: newType }
-                if (newType !== 'scaled') update.scaled_multiplier = null
-                else if (!item.scaled_multiplier) update.scaled_multiplier = 'per_person'
-                const { data } = await supabase
-                  .from('packing_items')
-                  .update(update)
-                  .eq('id', item.id)
-                  .select()
-                  .single()
-                if (data) onItemUpdate(data as PackingItem)
-              }}
-            />
-          </div>
-
-          {item.highlight_reason && (
-            <p className="text-xs text-stone-500 mt-0.5">{item.highlight_reason}</p>
-          )}
-
+    <div className="personal-row">
+      <button className="pack-toggle" aria-pressed={!!myClaim?.confirmed} disabled={loading}
+        onClick={togglePacked} aria-label={(myClaim?.confirmed ? 'Unmark ' : 'Mark packed · ') + item.name}>
+        <span className="pack-check">{myClaim?.confirmed && <Check size={16} />}</span>
+        <span>{item.name}{item.quantity > 1 && !/\(x\d+\)/.test(item.name) && ' × ' + item.quantity}</span>
+        {essential && <span className="priority">Essential</span>}
+      </button>
+      {saveError && <p role="alert" className="text-sm">{saveError}</p>}
+      {item.highlight_reason && <p className="text-xs text-stone-500 mb-1">{item.highlight_reason}</p>}
+      <details>
+        <summary>Details &amp; notes</summary>
           {/* Per-member confirmation grid */}
           <div className="flex items-center gap-1.5 mt-2 flex-wrap">
             {members.map(member => {
@@ -724,43 +689,39 @@ function PersonalItemRow({
             </span>
           </div>
 
-          {/* Claim notes / gear suggestions */}
+            <div className="flex flex-wrap gap-2 mt-2">
+            <PriorityBadge
+              item={item}
+              isCreator={isCreator}
+              onChange={async (level) => {
+                const prev = item.priority_override
+                onItemUpdate({ ...item, priority_override: level })
+                const { error } = await supabase.rpc('set_item_priority_override', { p_item_id: item.id, p_priority: level })
+                if (error) onItemUpdate({ ...item, priority_override: prev })
+              }}
+            />
+            <ItemTypeBadge
+              item={item}
+              isCreator={isCreator}
+              onTypeChange={async (newType) => {
+                const update: { item_type: ItemType; scaled_multiplier?: ScaledMultiplier | null } = { item_type: newType }
+                if (newType !== 'scaled') update.scaled_multiplier = null
+                else if (!item.scaled_multiplier) update.scaled_multiplier = 'per_person'
+                const { data } = await supabase
+                  .from('packing_items')
+                  .update(update)
+                  .eq('id', item.id)
+                  .select()
+                  .single()
+                if (data) onItemUpdate(data as PackingItem)
+              }}
+            />
+            </div>
           <ClaimNotes claims={claims} currentUserId={currentUserId} onEditOwnNote={startEditNote} />
-        </div>
-
-        {/* My confirm/unconfirm — right-hand column (compact) */}
-        <div className="shrink-0 flex flex-col items-end gap-1">
-          {!myClaim ? (
-            <button
-              onClick={confirmMine}
-              disabled={loading}
-              className="text-xs font-semibold px-2.5 py-1 rounded-[3px] transition-opacity disabled:opacity-60 whitespace-nowrap text-white hover:opacity-90"
-              style={{ background: 'var(--dusk-blue)' }}
-            >
-              {loading ? '…' : '✓ Mark packed'}
-            </button>
-          ) : !editingNote ? (
-            <>
-              <span className="text-xs font-semibold whitespace-nowrap" style={{ color: 'var(--confirm-green)' }}>✓ You&apos;re bringing this</span>
-              <div className="flex items-center gap-2">
-                <button
-                  onClick={startEditNote}
-                  className="text-xs text-stone-400 underline hover:text-stone-600"
-                >
-                  {myClaim.note ? 'Edit note' : 'Add note'}
-                </button>
-                <button
-                  onClick={unconfirmMine}
-                  disabled={loading}
-                  className="text-xs text-red-400 underline hover:text-red-600"
-                >
-                  Unmark
-                </button>
-              </div>
-            </>
-          ) : null}
-        </div>
-      </div>
+        {myClaim && !editingNote && <button className="underline text-sm py-2" onClick={startEditNote}>
+          {myClaim.note ? 'Edit note' : 'Add note'}
+        </button>}
+      </details>
 
       {/* Full-width note editor (drops below the row when editing) */}
       {myClaim && editingNote && (
@@ -784,6 +745,8 @@ function PersonalItemRow({
 }
 
 export default function PackingListClient({
+  initialGroup,
+  offlineTrip,
   tripId,
   currentUserId,
   isCreator,
@@ -795,8 +758,11 @@ export default function PackingListClient({
   const supabase = createClient()
   const [items, setItems] = useState(initialItems)
   const [claims, setClaims] = useState(initialClaims)
-  const [filter, setFilter] = useState<Filter>('all')
-  const [activeTab, setActiveTab] = useState<'group' | 'individual'>('group')
+  const [filter, setFilter] = useState<Filter>(initialGroup ? 'all' : 'needed')
+  const [offlineStatus, setOfflineStatus] = useState('')
+  const [refreshError, setRefreshError] = useState('')
+  const [search, setSearch] = useState('')
+  const [activeTab, setActiveTab] = useState<'group' | 'individual'>(initialGroup ? 'group' : 'individual')
   const [regenerating, setRegenerating] = useState(false)
   // Add-custom-item state. `addingSection` holds the sectionKey (`<prefix>:<category>`)
   // of the one section whose inline add form is currently open, or null when closed.
@@ -896,20 +862,21 @@ export default function PackingListClient({
       const confirmed = itemClaims.filter(c => c.confirmed).length
       return members.length > 0 && confirmed >= members.length
     }
-    const total = itemClaims.reduce((s, c) => s + c.quantity_claimed, 0)
-    return total >= item.quantity
+    return groupCoverage(item.quantity, itemClaims).covered
   }, [claimsByItem, members.length])
 
   const isMine = useCallback((item: PackingItem): boolean => {
-    return (claimsByItem[item.id] ?? []).some(c => c.user_id === currentUserId)
+    return (claimsByItem[item.id] ?? []).some(c => c.user_id === currentUserId && (getItemType(item) !== 'personal' || c.confirmed))
   }, [claimsByItem, currentUserId])
 
   const passesFilter = useCallback((item: PackingItem): boolean => {
-    if (filter === 'unclaimed') return !isMine(item)
+    if (!item.name.toLowerCase().includes(search.trim().toLowerCase())) return false
+    if (filter === 'unclaimed') return (claimsByItem[item.id] ?? []).length === 0
+    if (filter === 'needed') return getItemType(item) === 'personal' ? !isMine(item) : !isCovered(item)
     if (filter === 'mine') return isMine(item)
     if (filter === 'covered') return isCovered(item)
     return true
-  }, [filter, isMine, isCovered])
+  }, [filter, isMine, isCovered, claimsByItem, search])
 
   const groupItems = useMemo(
     () => items.filter(i => getItemType(i) !== 'personal').filter(passesFilter),
@@ -927,11 +894,9 @@ export default function PackingListClient({
   )
   const groupTotal = items.filter(i => getItemType(i) !== 'personal').length
 
-  const personalConfirmedByMe = useMemo(
-    () => items.filter(i => getItemType(i) === 'personal' && isMine(i)).length,
-    [items, isMine]
+  const { shared, total: personalTotal, packed: personalConfirmedByMe } = useMemo(
+    () => guestKit(items, claims, currentUserId), [items, claims, currentUserId]
   )
-  const personalTotal = items.filter(i => getItemType(i) === 'personal').length
 
   function categorise(list: PackingItem[]): Record<string, PackingItem[]> {
     const cats: Record<string, PackingItem[]> = {}
@@ -949,14 +914,21 @@ export default function PackingListClient({
 
   async function regenerate() {
     setRegenerating(true)
+    setRefreshError('')
     try {
-      await fetch(`/api/trips/${tripId}/generate-packing`, { method: 'POST' })
+      const response = await fetch(`/api/trips/${tripId}/generate-packing`, { method: 'POST' })
+      if (!response.ok) {
+        const body = await response.json().catch(() => null)
+        throw new Error(body?.error || 'Could not refresh packing advice.')
+      }
       const [{ data: freshItems }, { data: freshClaims }] = await Promise.all([
         supabase.from('packing_items').select('*').eq('trip_id', tripId).order('category').order('name'),
         supabase.from('item_claims').select('*, users(id, name, avatar_url)').eq('trip_id', tripId),
       ])
       if (freshItems) setItems(freshItems)
       if (freshClaims) setClaims(freshClaims as Claim[])
+    } catch (error) {
+      setRefreshError(error instanceof Error ? error.message : 'Could not refresh packing advice.')
     } finally {
       setRegenerating(false)
     }
@@ -1078,24 +1050,32 @@ export default function PackingListClient({
   ) {
     const cats = categorise(list)
     const keys = orderedKeys(cats)
+    if (keyPrefix === 'personal' && filter === 'needed') {
+      const essential = (key: string) => cats[key].some(item => effectiveHighlight(item) === 'red')
+      keys.sort((a, b) => Number(essential(b)) - Number(essential(a)))
+    }
     if (keys.length === 0) {
       return (
         <div className="rounded-[4px] border p-6 text-center text-sm"
           style={{ background: 'var(--canvas-raised)', borderColor: 'var(--hairline)', color: 'var(--muted-text)' }}>
-          No items match the current filter.
+          {search ? 'No matching items.' : keyPrefix === 'personal' && filter === 'needed'
+            ? personalTotal ? 'All your personal items are packed.' : 'No personal items yet.'
+            : filter === 'mine' ? keyPrefix === 'personal' ? 'Nothing packed yet.' : 'No shared gear claimed by you yet.'
+            : 'No items match this filter.'}
+          {(filter !== 'all' || search) && <button className="underline ml-2" onClick={() => {setFilter('all'); setSearch('')}}>Show all</button>}
         </div>
       )
     }
     return (
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 items-start">
+      <div className="gear-grid grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 items-start">
         {keys.map((category, idx) => {
           const catItems = cats[category] ?? []
           const sectionKey = `${keyPrefix}:${category}`
           const Icon = categoryIcon(category)
           return (
-            <div key={sectionKey} className="rounded-[4px] border overflow-hidden"
+            <details open key={sectionKey} className="rounded-[4px] border overflow-hidden"
               style={{ background: 'var(--canvas-raised)', borderColor: 'var(--hairline)' }}>
-              <div className="w-full flex items-center justify-between px-4 py-3 border-b" style={{ borderColor: 'var(--hairline)' }}>
+              <summary className="w-full flex items-center justify-between px-4 py-3 border-b cursor-pointer" style={{ borderColor: 'var(--hairline)' }}>
                 <span className="flex items-center gap-2 min-w-0">
                   <span className="font-mono-data text-[11px] font-bold" style={{ color: 'var(--ember)' }}>
                     {String(idx + 1).padStart(2, '0')}
@@ -1104,97 +1084,89 @@ export default function PackingListClient({
                   <span className="font-display text-base font-semibold truncate" style={{ color: 'var(--ink)' }}>{category}</span>
                 </span>
                 <span className="font-mono-data text-[10px] uppercase tracking-wider shrink-0" style={{ color: 'var(--muted-text)' }}>{catItems.length}</span>
-              </div>
+              </summary>
               <div className="px-3 py-3 space-y-2">
-                {renderAddRow(sectionKey, category, keyPrefix)}
-                {/* Fixed-height list so every section is the same size; scrolls when items overflow. */}
-                <div className="h-72 overflow-y-auto space-y-2 pr-1">
+                <div className="space-y-2 pr-1">
                   {catItems
                     .slice()
-                    .sort((a, b) => {
-                      const order = { red: 0, yellow: 1, grey: 2 }
-                      return order[effectiveHighlight(a)] - order[effectiveHighlight(b)]
-                    })
+                    .sort(byPriority)
                     .map(renderItem)}
                 </div>
+                {renderAddRow(sectionKey, category, keyPrefix)}
               </div>
-            </div>
+            </details>
           )
         })}
       </div>
     )
   }
 
+  async function saveOffline() {
+    try {
+      const { data: { user } } = await supabase.auth.getUser()
+      if (!user || user.id !== currentUserId) throw new Error('Your session changed. Reload and try again.')
+      const response = await fetch(`/api/trips/${tripId}/weather`)
+      const forecast = response.ok ? await response.json() : null
+      const savedAt = new Date().toISOString()
+      localStorage.setItem(`campfire:offline:${user.id}:${tripId}`, JSON.stringify({ trip: offlineTrip, items, claims, forecast, savedAt }))
+      localStorage.setItem('campfire:offline:identity', user.id)
+      setOfflineStatus(`Saved for offline use at ${new Date(savedAt).toLocaleString()}.`)
+    } catch (error) {
+      setOfflineStatus(error instanceof Error ? error.message : 'Could not save this trip.')
+    }
+  }
+
+  const personal = activeTab === 'individual'
+  const filters: [Filter, string][] = personal
+    ? [['needed', 'To pack'], ['mine', 'Packed'], ['all', 'All']]
+    : [['all', 'All'], ['needed', 'Still needed'], ['unclaimed', 'Unclaimed'], ['mine', 'I’m bringing'], ['covered', 'Covered']]
+
+  function selectKit(next: 'group' | 'individual') {
+    setActiveTab(next)
+    setFilter(next === 'group' ? 'all' : 'needed')
+    setSearch('')
+    setAddingSection(null)
+  }
+
   return (
     <div>
-      {/* Dual coverage meters */}
-      <div className="rounded-[4px] border p-4 mb-4"
-        style={{ background: 'var(--canvas-raised)', borderColor: 'var(--hairline)' }}>
-        <div className="flex items-start gap-6">
-          <CoverageMeter label="Group kit covered" covered={groupCovered} total={groupTotal} color="var(--ember)" />
-          <CoverageMeter label="Your individual kit" covered={personalConfirmedByMe} total={personalTotal} color="var(--dusk-blue)" />
-          {isCreator && (
-            <button
-              onClick={regenerate}
-              disabled={regenerating}
-              className="flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-[3px] border transition-colors disabled:opacity-50 shrink-0 self-center"
-              style={{ borderColor: 'var(--hairline-strong)', color: 'var(--ink)' }}
-            >
-              <RefreshCw className={`w-3.5 h-3.5 ${regenerating ? 'animate-spin' : ''}`} />
-              Regenerate
-            </button>
+      <div className="kit-tools">
+        <div className="kit-switch">
+          <button onClick={() => selectKit('individual')} aria-pressed={personal}><Backpack size={17} />My kit</button>
+          <button onClick={() => selectKit('group')} aria-pressed={!personal}><Users size={17} />Group kit</button>
+        </div>
+        <div className="kit-options">
+          <button onClick={saveOffline}><Download size={16}/>Save offline</button>
+          {isCreator && <button onClick={regenerate} disabled={regenerating}>
+            <RefreshCw size={16} className={regenerating ? 'animate-spin' : ''} />Regenerate
+          </button>}
+        </div>
+      </div>
+      {offlineStatus && <p role="status">{offlineStatus}</p>}
+      {refreshError && <p role="alert">{refreshError}</p>}
+      <div className="panel kit-meter" aria-live="polite">
+        {personal
+          ? <CoverageMeter label="Personal gear packed" covered={personalConfirmedByMe} total={personalTotal} color="var(--ember)" />
+          : <CoverageMeter label="Group kit covered" covered={groupCovered} total={groupTotal} color="var(--ember)" />}
+        {personal && shared.length > 0 && <div className="shared-promises">
+          <strong>Also bringing for the crew</strong>
+          <ul>{shared.map(item => <li key={item.id}>{item.name} × {item.quantity}</li>)}</ul>
+          <button onClick={() => {selectKit('group'); setFilter('mine')}}>Manage shared gear</button>
+        </div>}
+      </div>
+      <div className="kit-controls">
+        <label><Search size={17} /><input type="search" aria-label="Search packing list" placeholder="Search gear"
+          value={search} onChange={e => setSearch(e.target.value)} /></label>
+        <div className="filters">
+          {filters.map(([key, title]) =>
+            <button key={key} onClick={() => setFilter(key)} aria-pressed={key === filter}>{title}</button>
           )}
         </div>
-        <div className="kicker mt-3">
-          {memberCount} {memberCount === 1 ? 'person' : 'crew'} · {nightCount} {nightCount === 1 ? 'night' : 'nights'}
-        </div>
       </div>
-
-      {/* Filters */}
-      <div className="flex gap-2 mb-4 overflow-x-auto pb-1">
-        {(['all', 'unclaimed', 'mine', 'covered'] as Filter[]).map(f => (
-          <button
-            key={f}
-            onClick={() => setFilter(f)}
-            className="font-mono-data text-[11px] uppercase tracking-wider px-3 py-1.5 rounded-[3px] whitespace-nowrap transition-all border"
-            style={filter === f
-              ? { background: 'var(--ink)', color: 'var(--canvas)', borderColor: 'var(--ink)' }
-              : { background: 'var(--canvas-raised)', color: 'var(--muted-text)', borderColor: 'var(--hairline)' }}
-          >
-            {f === 'all' ? 'All' : f === 'unclaimed' ? 'Unclaimed' : f === 'mine' ? 'Mine' : 'Covered'}
-          </button>
-        ))}
-      </div>
-
-      {/* Kit tabs */}
-      <div className="flex gap-2 mb-4 border-b" style={{ borderColor: 'var(--hairline)' }}>
-        <button
-          onClick={() => setActiveTab('group')}
-          className="flex items-center gap-1.5 text-sm font-semibold px-4 py-2.5 -mb-px transition-colors"
-          style={activeTab === 'group'
-            ? { borderBottom: '2.5px solid var(--ember)', color: 'var(--ink)' }
-            : { borderBottom: '2.5px solid transparent', color: 'var(--muted-text)' }}
-        >
-          <Users className="w-4 h-4" />
-          Group kit
-          <span className="font-mono-data text-[11px]" style={{ color: 'var(--muted-text)' }}>({groupTotal})</span>
-        </button>
-        <button
-          onClick={() => setActiveTab('individual')}
-          className="flex items-center gap-1.5 text-sm font-semibold px-4 py-2.5 -mb-px transition-colors"
-          style={activeTab === 'individual'
-            ? { borderBottom: '2.5px solid var(--ember)', color: 'var(--ink)' }
-            : { borderBottom: '2.5px solid transparent', color: 'var(--muted-text)' }}
-        >
-          <UserIcon className="w-4 h-4" />
-          Individual kit
-          <span className="font-mono-data text-[11px]" style={{ color: 'var(--muted-text)' }}>({personalTotal})</span>
-        </button>
-      </div>
-
       {activeTab === 'group' && (
         <div className="mb-6">
-          <div className="kicker mb-2 px-1">Shared equipment &amp; supplies</div>
+
+          {groupTotal === 0 && renderAddRow('group:Extras', 'Extras', 'group')}
           {renderCategorySection(groupItems, 'group', (item) => (
             <GroupItemRow
               key={item.id}
@@ -1214,7 +1186,8 @@ export default function PackingListClient({
 
       {activeTab === 'individual' && (
         <div className="mb-6">
-          <div className="kicker mb-2 px-1">Each member brings their own</div>
+
+          {personalTotal === 0 && renderAddRow('personal:Extras', 'Extras', 'personal')}
           {renderCategorySection(personalItems, 'personal', (item) => (
             <PersonalItemRow
               key={item.id}

@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Flame } from 'lucide-react'
 import { createClient } from '@/lib/supabase/client'
 
@@ -8,32 +8,29 @@ export function WelcomeToast() {
   const [visible, setVisible] = useState(false)
   const [exiting, setExiting] = useState(false)
   const [name, setName] = useState('')
-  const hasShown = useRef(false)
 
   useEffect(() => {
     const supabase = createClient()
-
-    const { data: { subscription } } = supabase.auth.onAuthStateChange(async (_event, session) => {
-      if (hasShown.current || !session?.user) return
-
-      const { data: profile } = await supabase
-        .from('users')
-        .select('name')
-        .eq('id', session.user.id)
-        .maybeSingle()
-
+    let active = true
+    let exit: ReturnType<typeof setTimeout>
+    let hide: ReturnType<typeof setTimeout>
+    async function greet() {
+      const { data: { user } } = await supabase.auth.getUser()
+      if (!user || !active) return
+      const { data: profile } = await supabase.from('users').select('name').eq('id', user.id).maybeSingle()
       const displayName = profile?.name?.trim()
-      if (!displayName) return
-
-      hasShown.current = true
+      if (!displayName || !active) return
       setName(displayName)
       setVisible(true)
-
-      setTimeout(() => setExiting(true), 3000)
-      setTimeout(() => setVisible(false), 3500)
-    })
-
-    return () => subscription.unsubscribe()
+      exit = setTimeout(() => setExiting(true), 3000)
+      hide = setTimeout(() => setVisible(false), 3500)
+    }
+    greet()
+    return () => {
+      active = false
+      clearTimeout(exit)
+      clearTimeout(hide)
+    }
   }, [])
 
   if (!visible) return null

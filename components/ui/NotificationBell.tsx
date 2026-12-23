@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react'
 import { createClient } from '@/lib/supabase/client'
+import PushSetup from './PushSetup'
 import { Bell, Check } from 'lucide-react'
 import Link from 'next/link'
 import { formatDistanceToNow } from 'date-fns'
@@ -41,9 +42,7 @@ export default function NotificationBell() {
     }
     load()
 
-    // Unique channel name per subscription. AppNav renders two NotificationBells
-    // (desktop sidebar + mobile nav); a shared topic would make the second call
-    // `.on()` on the first's already-subscribed channel and throw.
+    // Avoid reusing a channel while a previous page is still unmounting.
     const channelName = `notifications:${userId}:${Math.random().toString(36).slice(2)}`
     const channel = sb
       .channel(channelName)
@@ -97,8 +96,9 @@ export default function NotificationBell() {
         )}
       </button>
 
+      <PushSetup open={open} />
       {open && (
-        <div className="absolute right-0 top-full mt-2 w-80 max-h-96 overflow-y-auto bg-white rounded-2xl border border-stone-200 shadow-xl z-50">
+        <div className="absolute -right-12 top-full mt-2 w-80 max-w-[92vw] max-h-96 overflow-y-auto bg-white rounded-2xl border border-stone-200 shadow-xl z-50">
           <div className="flex items-center justify-between px-4 py-3 border-b border-stone-100 sticky top-0 bg-white">
             <span className="text-sm font-semibold text-stone-700">Notifications</span>
             {unreadCount > 0 && (

@@ -1,0 +1,42 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Offline packing list · CampFire</title><style>body{font:16px system-ui;max-width:48rem;margin:auto;padding:1rem;background:#fbf7ee;color:#1c1a17}li{margin:.75rem 0}small{color:#554e40}@media(prefers-color-scheme:dark){body{background:#211e18;color:#f0ead9}small{color:#d2cbbb}}</style></head><body><main><h1>CampFire · Offline packing list</h1><p>This saved copy is read-only. Claims, chat and trip edits require a connection.</p><div id="content"></div></main><script>
+const target = document.getElementById('content');
+const tripId = location.pathname.split('/')[2];
+const identity = localStorage.getItem('campfire:offline:identity');
+let snapshot = null;
+try { snapshot = JSON.parse(localStorage.getItem(`campfire:offline:${identity}:${tripId}`)); } catch {}
+function add(tag, text, parent = target) { const el = document.createElement(tag); el.textContent = text; parent.appendChild(el); return el }
+if (location.pathname === '/dashboard' && identity) {
+  add('p', 'Select a saved trip. These copies are read-only and may be out of date.');
+  const prefix = `campfire:offline:${identity}:`;
+  const keys = Object.keys(localStorage).filter(key => key.startsWith(prefix));
+  if (!keys.length) add('p', 'No trips have been saved for offline use.');
+  const list = add('ul', '');
+  for (const key of keys) {
+    try {
+      const saved = JSON.parse(localStorage.getItem(key));
+      const item = add('li', '', list);
+      const link = add('a', `${saved.trip.name} — saved ${new Date(saved.savedAt).toLocaleString()}`, item);
+      link.href = `/trips/${encodeURIComponent(key.slice(prefix.length))}/packing`;
+    } catch { /* Ignore damaged snapshots. */ }
+  }
+} else if (!identity || !snapshot) add('p', 'No saved copy is available for this identity. Connect and choose Save trip offline.');
+else {
+  const {trip, items, claims, forecast, savedAt} = snapshot;
+  add('h2', trip.name); add('p', `${trip.location_name} · ${trip.lat}, ${trip.lng}`); if (trip.meeting_point) add('p', trip.meeting_point);
+  add('p', `Arrival · ${trip.start_date} · ${trip.arrival_time?.slice(0,5) || 'Time to be confirmed'}`);
+  add('p', `Departure · ${trip.end_date} · ${trip.departure_time?.slice(0,5) || 'Time to be confirmed'}`);
+  add('p', `Last saved: ${new Date(savedAt).toLocaleString()}`);
+  add('p', forecast?.forecast ? `Last forecast: ${forecast.status}; updated ${forecast.fetchedAt ? new Date(forecast.fetchedAt).toLocaleString() : 'unknown'}` : 'No forecast saved; baseline packing advice may apply.');
+  if (forecast?.forecast?.days?.length) {
+    add('h3', 'Last forecast'); const weather = add('ul', '');
+    for (const day of forecast.forecast.days) add('li', `${day.date}: ${day.tempMin}–${day.tempMax}°C, rain chance ${day.precipitationProbabilityMax}%, wind up to ${day.windspeedMax} km/h`, weather);
+  }
+  for (const category of [...new Set(items.map(item => item.category))]) {
+    add('h3', category); const list = add('ul', '');
+    for (const item of items.filter(item => item.category === category)) {
+      const assignments = claims.filter(claim => claim.item_id === item.id).map(claim => `${claim.users?.name || 'Camper'}: ${claim.quantity_claimed}${claim.note ? ` (${claim.note})` : ''}`).join('; ');
+      add('li', `${item.name} · needed ${item.quantity} · ${assignments || 'Unclaimed'}`, list);
+    }
+  }
+}
+</script></body></html>

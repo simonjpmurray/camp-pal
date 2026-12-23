@@ -1,11 +1,12 @@
 'use client'
 
 import { useEffect, useState } from 'react'
+import { usePathname } from 'next/navigation'
 import { registerServiceWorker, subscribeToPush, savePushSubscription, requestNotificationPermission } from '@/lib/push'
 import { Bell, X } from 'lucide-react'
 
-export default function PushSetup() {
-  const [showBanner, setShowBanner] = useState(false)
+export default function PushSetup({ open }: { open: boolean }) {
+  const pathname = usePathname()
   const [subscribed, setSubscribed] = useState(false)
   const [dismissed, setDismissed] = useState(false)
 
@@ -23,9 +24,6 @@ export default function PushSetup() {
     if ('Notification' in window) {
       if (Notification.permission === 'granted') {
         setupPush()
-      } else if (Notification.permission === 'default') {
-        // Show banner after short delay
-        setTimeout(() => setShowBanner(true), 3000)
       }
     }
   }, [])
@@ -44,7 +42,6 @@ export default function PushSetup() {
     const granted = await requestNotificationPermission()
     if (granted) {
       await setupPush()
-      setShowBanner(false)
     } else {
       dismiss()
     }
@@ -52,14 +49,14 @@ export default function PushSetup() {
 
   function dismiss() {
     localStorage.setItem('push-setup-dismissed', '1')
-    setShowBanner(false)
     setDismissed(true)
   }
 
-  if (!showBanner || dismissed || subscribed) return null
+  if (!open || typeof Notification === 'undefined' || Notification.permission !== 'default' ||
+    localStorage.getItem('push-setup-dismissed') || !/^\/trips\/[0-9a-f-]{36}(?:\/|$)/i.test(pathname) || dismissed || subscribed) return null
 
   return (
-    <div className="fixed bottom-20 md:bottom-6 inset-x-4 md:left-auto md:right-6 md:max-w-sm z-50 animate-in slide-in-from-bottom-2">
+    <div className="fixed bottom-24 md:bottom-6 inset-x-4 md:left-auto md:right-6 md:max-w-sm z-50 animate-in slide-in-from-bottom-2">
       <div className="bg-white rounded-2xl border border-stone-100 shadow-xl p-4">
         <div className="flex items-start gap-3">
           <div className="w-10 h-10 rounded-xl flex items-center justify-center shrink-0"
@@ -87,7 +84,7 @@ export default function PushSetup() {
               </button>
             </div>
           </div>
-          <button onClick={dismiss} className="p-1 text-stone-400 hover:text-stone-600">
+          <button aria-label="Dismiss notification prompt" onClick={dismiss} className="p-1 text-stone-400 hover:text-stone-600">
             <X className="w-4 h-4" />
           </button>
         </div>

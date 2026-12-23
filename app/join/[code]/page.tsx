@@ -34,6 +34,9 @@ export default async function JoinPage({ params }: { params: Promise<{ code: str
         location_name: trip.location_name,
         start_date: trip.start_date,
         end_date: trip.end_date,
+        arrival_time: trip.arrival_time,
+        departure_time: trip.departure_time,
+        meeting_point: trip.meeting_point,
         memberCount: Number(trip.member_count ?? 0),
       } : null}
       inviteCode={code}

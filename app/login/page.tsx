@@ -291,6 +291,7 @@ function AlreadySignedIn() {
 type AuthState = 'loading' | 'anonymous' | 'signed-in' | 'signed-out'
 
 function LoginRouter() {
+  const searchParams = useSearchParams()
   const [state, setState] = useState<AuthState>('loading')
 
   useEffect(() => {
@@ -308,7 +309,7 @@ function LoginRouter() {
   }, [])
 
   if (state === 'loading') return <Spinner />
-  if (state === 'anonymous') return <UpgradeForm />
+  if (state === 'anonymous' && searchParams.get('mode') !== 'signin') return <UpgradeForm />
   if (state === 'signed-in') return <AlreadySignedIn />
   return <LoginForm />
 }

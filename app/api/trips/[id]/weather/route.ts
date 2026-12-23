@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
-import { getOrFetchForecast } from '@/lib/trip-packing'
+import { getForecastResult } from '@/lib/trip-packing'
 
 export async function GET(
   _req: NextRequest,
@@ -19,7 +19,7 @@ export async function GET(
     .maybeSingle()
   if (!trip) return NextResponse.json({ error: 'Not found' }, { status: 404 })
 
-  const forecast = await getOrFetchForecast(
+  const forecast = await getForecastResult(
     supabase, id, trip.lat, trip.lng, trip.start_date, trip.end_date,
   )
   return NextResponse.json(forecast)

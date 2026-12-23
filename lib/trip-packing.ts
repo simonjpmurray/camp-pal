@@ -21,35 +21,44 @@ function tripNights(startDate: string, endDate: string): number {
   return Math.max(1, differenceInCalendarDays(parseISO(endDate), parseISO(startDate)))
 }
 
-export async function getOrFetchForecast(
-  supabase: SB,
-  tripId: string,
-  lat: number,
-  lng: number,
-  startDate: string,
-  endDate: string,
-): Promise<Forecast> {
-  const cutoff = new Date(Date.now() - WEATHER_CACHE_MS).toISOString()
-  const { data: cache } = await supabase
-    .from('weather_cache')
-    .select('fetched_at, forecast_json')
-    .eq('trip_id', tripId)
-    .maybeSingle()
+export type ForecastResult = {
+  status: 'current' | 'stale' | 'unavailable' | 'outside-window'
+  forecast: Forecast | null
+  startDate: string
+  endDate: string
+  fetchedAt: string | null
+}
 
-  if (cache && cache.fetched_at > cutoff) {
-    return cache.forecast_json as unknown as Forecast
+export async function getForecastResult(
+  supabase: SB, tripId: string, lat: number, lng: number, startDate: string, endDate: string,
+): Promise<ForecastResult> {
+  const key = `${lat},${lng},${startDate},${endDate}`
+  const base = { startDate, endDate }
+  const today = new Date().toISOString().slice(0, 10)
+  const lastDay = new Date(Date.now() + 15 * 86400000).toISOString().slice(0, 10)
+  if (startDate < today || endDate > lastDay) return { ...base, status: 'outside-window', forecast: null, fetchedAt: null }
+  const { data: cache } = await supabase.from('weather_cache').select('fetched_at, forecast_json').eq('trip_id', tripId).maybeSingle()
+  const stored = cache?.forecast_json as { key?: string; forecast?: Forecast } | null
+  const valid = stored?.key === key && stored.forecast?.days?.length ? stored.forecast : null
+  if (valid && cache && Date.now() - new Date(cache.fetched_at).getTime() < WEATHER_CACHE_MS) {
+    return { ...base, status: 'current', forecast: valid, fetchedAt: cache.fetched_at }
   }
-
   try {
     const forecast = await fetchWeather(lat, lng, startDate, endDate)
-    await supabase.from('weather_cache').upsert(
-      { trip_id: tripId, fetched_at: new Date().toISOString(), forecast_json: forecast as never },
-      { onConflict: 'trip_id' },
-    )
-    return forecast
+    if (!forecast.days.length) throw new Error('Empty forecast')
+    const fetchedAt = new Date().toISOString()
+    await supabase.from('weather_cache').upsert({ trip_id: tripId, fetched_at: fetchedAt, forecast_json: { key, forecast } as never }, { onConflict: 'trip_id' })
+    return { ...base, status: 'current', forecast, fetchedAt }
   } catch {
-    return FALLBACK_FORECAST
+    return { ...base, status: valid ? 'stale' : 'unavailable', forecast: valid, fetchedAt: valid && cache ? cache.fetched_at : null }
   }
+}
+
+export async function getOrFetchForecast(
+  supabase: SB, tripId: string, lat: number, lng: number, startDate: string, endDate: string,
+): Promise<Forecast> {
+  const result = await getForecastResult(supabase, tripId, lat, lng, startDate, endDate)
+  return result.forecast ?? FALLBACK_FORECAST
 }
 
 export interface RegenerateOk {
@@ -91,27 +100,18 @@ export async function regenerateTripPacking(
   const memberCount = Math.max(1, rawMemberCount ?? 1)
   const nightCount = tripNights(trip.start_date, trip.end_date)
 
-  const forecast = await getOrFetchForecast(
+  const weather = await getForecastResult(
     supabase, tripId, trip.lat, trip.lng, trip.start_date, trip.end_date,
   )
 
-  await supabase.from('packing_items').delete().eq('trip_id', tripId).eq('is_custom', false)
-
-  const items = generatePackingList(forecast, memberCount, nightCount)
-  const { error: insertErr } = await supabase.from('packing_items').insert(
-    items.map(item => ({
-      trip_id: tripId,
-      category: item.category,
-      name: item.name,
-      quantity: item.quantity,
-      is_custom: false,
-      weather_highlight: item.weather_highlight,
-      highlight_reason: item.highlight_reason,
-      item_type: item.item_type,
-      scaled_multiplier: item.scaled_multiplier,
-    })),
-  )
-  if (insertErr) return { error: insertErr.message, status: 500 }
+  const items = generatePackingList(weather.forecast ?? FALLBACK_FORECAST, memberCount, nightCount)
+    .map(item => weather.forecast ? item : { ...item, highlight_reason: null })
+  const { error: refreshError } = await supabase.rpc('reconcile_trip_packing', {
+    p_trip_id: tripId, p_lat: trip.lat, p_lng: trip.lng,
+    p_start_date: trip.start_date, p_end_date: trip.end_date,
+    p_items: items.map(item => ({ ...item })),
+  })
+  if (refreshError) return { error: refreshError.message, status: 500 }
 
   return { ok: true, itemCount: items.length, memberCount, nightCount }
 }

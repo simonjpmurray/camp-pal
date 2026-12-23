@@ -6,15 +6,16 @@ import { tripNightCount } from '@/lib/trip-packing'
 import { ArrowLeft } from 'lucide-react'
 import Link from 'next/link'
 
-export default async function PackingPage({ params }: { params: Promise<{ id: string }> }) {
+export default async function PackingPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ kit?: string }> }) {
   const { id } = await params
+  const initialGroup = (await searchParams).kit === 'group'
   const supabase = await createClient()
   const { data: { user } } = await supabase.auth.getUser()
   if (!user) redirect('/login')
 
   const { data: trip } = await supabase
     .from('trips')
-    .select('id, name, creator_id, start_date, end_date')
+    .select('id, name, creator_id, start_date, end_date, arrival_time, departure_time, meeting_point, location_name, lat, lng')
     .eq('id', id)
     .single()
 
@@ -31,51 +32,36 @@ export default async function PackingPage({ params }: { params: Promise<{ id: st
 
   if (!membership) redirect('/dashboard')
 
-  const { data: items } = await supabase
-    .from('packing_items')
-    .select('*')
-    .eq('trip_id', id)
-    .order('category')
-    .order('name')
-
-  const { data: claims } = await supabase
-    .from('item_claims')
-    .select('*, users(id, name, avatar_url)')
-    .eq('trip_id', id)
-
-  const { data: members } = await supabase
-    .from('trip_members')
-    .select('users(id, name, avatar_url)')
-    .eq('trip_id', id)
-
+  const [inventory, assignments, crew] = await Promise.all([
+    supabase.from('packing_items').select('*').eq('trip_id', id).order('category').order('name'),
+    supabase.from('item_claims').select('*, users(id, name, avatar_url)').eq('trip_id', id),
+    supabase.from('trip_members').select('users(id, name, avatar_url)').eq('trip_id', id),
+  ])
+  const members = crew.data
   const memberProfiles = (members ?? [])
     .map(m => m.users)
     .filter((u): u is NonNullable<typeof u> => u != null)
 
   return (
-    <div className="flex min-h-screen" style={{ background: 'var(--background)' }}>
+    <div className="camp-shell" style={{ background: 'var(--background)' }}>
       <AppNav />
-      <main className="flex-1 mx-auto w-full px-4 sm:px-6 py-6 pb-24 md:pb-6 max-w-5xl">
-        <div className="flex items-center gap-3 mb-2">
-          <Link href={`/trips/${id}`} className="p-2 rounded-[3px] hover:opacity-70 transition-opacity">
-            <ArrowLeft className="w-4 h-4" style={{ color: 'var(--muted-text)' }} />
-          </Link>
-          <div>
-            <div className="kicker">{trip.name}</div>
-            <h1 className="font-display text-4xl font-bold tracking-tight" style={{ color: 'var(--ink)' }}>Packing manifest</h1>
-          </div>
-        </div>
-        <div className="h-[2px] mb-6" style={{ background: 'var(--ink)' }} />
-
-        <PackingListClient
-          tripId={id}
-          currentUserId={user.id}
-          isCreator={trip.creator_id === user.id}
-          initialItems={items ?? []}
-          initialClaims={claims ?? []}
-          members={memberProfiles}
-          nightCount={nightCount}
-        />
+      <main className="camp-wrap pack-page">
+        <Link className="back-link" href={'/trips/' + id}><ArrowLeft size={16} />{trip.name}</Link>
+        <h1>Packing list</h1>
+        {inventory.error || assignments.error || crew.error
+          ? <p role="alert">Couldn’t load your packing list. <a className="underline" href={'/trips/' + id + '/packing'}>Retry</a></p>
+          : <PackingListClient
+              key={initialGroup ? 'group' : 'individual'}
+              initialGroup={initialGroup}
+              tripId={id}
+              offlineTrip={trip}
+              currentUserId={user.id}
+              isCreator={trip.creator_id === user.id}
+              initialItems={inventory.data ?? []}
+              initialClaims={assignments.data ?? []}
+              members={memberProfiles}
+              nightCount={nightCount}
+            />}
       </main>
     </div>
   )

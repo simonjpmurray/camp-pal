@@ -1,11 +1,12 @@
 'use server'
 
+import { travelDetails, type TravelInput } from '@/lib/trip-brief'
 import { createClient } from '@/lib/supabase/server'
 import { regenerateTripPacking } from '@/lib/trip-packing'
 import { nanoid } from 'nanoid'
 import { redirect } from 'next/navigation'
 
-export interface CreateTripInput {
+export interface CreateTripInput extends TravelInput {
   name: string
   locationName: string
   lat: number
@@ -44,6 +45,9 @@ export async function createTrip(input: CreateTripInput): Promise<CreateTripResu
   if (endDate < startDate) return bad('End date must be on or after start date')
   if (description.length > DESC_MAX) return bad('Description is too long')
 
+  const travel = travelDetails(input)
+  if (travel.error) return bad(travel.error)
+
   const supabase = await createClient()
   const { data: { user } } = await supabase.auth.getUser()
   if (!user) return bad('You must be signed in')
@@ -58,6 +62,7 @@ export async function createTrip(input: CreateTripInput): Promise<CreateTripResu
       lng,
       start_date: startDate,
       end_date: endDate,
+      ...travel.fields,
       description: description || null,
       invite_code: inviteCode,
       creator_id: user.id,

@@ -1,8 +1,7 @@
-const CACHE_NAME = 'campfire-v3'
+const CACHE_NAME = 'campfire-v4'
 const OFFLINE_URLS = [
   '/',
-  '/dashboard',
-  '/login',
+  '/offline.html',
   '/manifest.json',
   '/icons/icon-192.png',
   '/icons/icon-512.png',
@@ -49,16 +48,13 @@ self.addEventListener('fetch', (event) => {
     return
   }
 
-  // Pages: network first, fall back to cache
-  event.respondWith(
-    fetch(request)
-      .then(res => {
-        const clone = res.clone()
-        caches.open(CACHE_NAME).then(cache => cache.put(request, clone))
-        return res
-      })
-      .catch(() => caches.match(request))
-  )
+  // Private pages are never cached. A generic offline shell reads an identity-scoped snapshot.
+  if ((url.pathname === '/dashboard' || /^\/trips\/[0-9a-f-]+\/packing\/?$/i.test(url.pathname)) && request.mode === 'navigate') {
+    event.respondWith(fetch(request).catch(() => caches.match('/offline.html')))
+    return
+  }
+  if (url.pathname !== '/') return
+  event.respondWith(fetch(request).catch(() => caches.match(request)))
 })
 
 // Push notifications

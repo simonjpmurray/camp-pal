@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from 'next'
 import { Nunito, Space_Mono } from 'next/font/google'
 import './globals.css'
+import './camp.css'
 import { Analytics } from '@vercel/analytics/next'
 
 // Family Forest type system — rounded, friendly Nunito + Space Mono for data labels
@@ -19,7 +20,6 @@ const spaceMono = Space_Mono({
 })
 import { AnonymousAuth } from '@/components/auth/AnonymousAuth'
 import { DisplayNamePrompt } from '@/components/auth/DisplayNamePrompt'
-import { WelcomeToast } from '@/components/ui/WelcomeToast'
 
 export const metadata: Metadata = {
   title: 'CampFire — Plan your adventure together',
@@ -64,7 +64,6 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       <body className="min-h-full flex flex-col">
         <AnonymousAuth />
         <DisplayNamePrompt />
-        <WelcomeToast />
         {children}
         <Analytics />
       </body>

@@ -11,7 +11,7 @@ interface Location {
 
 interface Props {
   value: Location | null
-  onChange: (loc: Location) => void
+  onChange: (loc: Location | null) => void
 }
 
 interface NominatimResult {
@@ -39,8 +39,11 @@ export default function LocationPicker({ value, onChange }: Props) {
   const [query, setQuery] = useState(value?.name ?? '')
   const [results, setResults] = useState<NominatimResult[]>([])
   const [searching, setSearching] = useState(false)
+  const [searchError, setSearchError] = useState(false)
+  const [searched, setSearched] = useState(false)
   const [showMap, setShowMap] = useState(false)
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const searchVersion = useRef(0)
   const mapContainerRef = useRef<HTMLDivElement>(null)
   const mapRef = useRef<LeafletMap | null>(null)
   const markerRef = useRef<LeafletMarker | null>(null)
@@ -49,29 +52,43 @@ export default function LocationPicker({ value, onChange }: Props) {
   useEffect(() => { onChangeRef.current = onChange }, [onChange])
   useEffect(() => { valueRef.current = value }, [value])
 
-  async function search(q: string) {
+  async function search(q: string, version: number) {
     if (q.length < 3) { setResults([]); return }
     setSearching(true)
+    setSearchError(false)
     try {
       const res = await fetch(`/api/geocode?q=${encodeURIComponent(q)}`)
-      if (!res.ok) { setResults([]); return }
+      if (!res.ok) throw new Error('Search unavailable')
       const data: NominatimResult[] = await res.json()
+      if (version !== searchVersion.current) return
       setResults(Array.isArray(data) ? data : [])
+      setSearched(true)
     } catch {
+      if (version !== searchVersion.current) return
       setResults([])
+      setSearchError(true)
     } finally {
-      setSearching(false)
+      if (version === searchVersion.current) setSearching(false)
     }
   }
 
   function handleQueryChange(e: React.ChangeEvent<HTMLInputElement>) {
     const val = e.target.value
     setQuery(val)
+    const version = ++searchVersion.current
+    setSearching(false)
+    setSearchError(false)
+    setResults([])
+    setSearched(false)
+    if (value && val !== value.name) onChange(null)
     if (debounceRef.current) clearTimeout(debounceRef.current)
-    debounceRef.current = setTimeout(() => search(val), 400)
+    debounceRef.current = setTimeout(() => search(val, version), 400)
   }
 
   function selectResult(r: NominatimResult) {
+    searchVersion.current++
+    if (debounceRef.current) clearTimeout(debounceRef.current)
+    setSearching(false)
     const loc = { name: shortenName(r.display_name), lat: parseFloat(r.lat), lng: parseFloat(r.lon) }
     onChange(loc)
     setQuery(loc.name)
@@ -164,15 +181,17 @@ export default function LocationPicker({ value, onChange }: Props) {
         <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-stone-400" />
         <input
           type="text"
+          aria-label="Search for a campsite"
           value={query}
           onChange={handleQueryChange}
           placeholder="Search for a campsite or location…"
           className="w-full border border-stone-200 rounded-xl pl-10 pr-4 py-2.5 text-sm outline-none transition-shadow focus:shadow-[0_0_0_2px_#c0532a40]"
-          onBlur={() => setTimeout(() => setResults([]), 200)}
         />
         {searching && <Loader2 className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 animate-spin text-stone-400" />}
       </div>
 
+      {searchError && <p role="alert">Campsite search is unavailable. Try again.</p>}
+      {!searching && searched && !searchError && results.length === 0 && <p>No campsites found.</p>}
       {results.length > 0 && (
         <div className="border border-stone-200 rounded-xl overflow-hidden shadow-lg bg-white z-10 relative">
           {results.map((r, i) => (

@@ -12,7 +12,6 @@ interface Member {
     id: string
     name: string
     avatar_url: string | null
-    email: string
   }
 }
 
@@ -51,11 +50,12 @@ export default function MemberList({ members, currentUserId, tripId, isCreator }
 
   async function removeMember(userId: string) {
     if (!confirm('Remove this member from the trip?')) return
-    await supabase
+    const { error } = await supabase
       .from('trip_members')
       .delete()
       .eq('trip_id', tripId)
       .eq('user_id', userId)
+    if (error) { alert(`Could not remove camper: ${error.message}`); return }
     setLocalMembers(prev => prev.filter(m => m.users.id !== userId))
   }
 
@@ -69,7 +69,6 @@ export default function MemberList({ members, currentUserId, tripId, isCreator }
               <span className="text-sm font-medium text-stone-800 truncate">{m.users.name}</span>
               {m.role === 'creator' && <Crown className="w-3.5 h-3.5 text-amber-500 shrink-0" />}
             </div>
-            <span className="text-xs text-stone-400">{m.users.email}</span>
           </div>
           {isCreator && m.users.id !== currentUserId && (
             <button

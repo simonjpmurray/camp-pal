@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useState } from 'react'
-import { useRouter } from 'next/navigation'
+import { useRouter, usePathname } from 'next/navigation'
 import { track } from '@vercel/analytics/react'
 import { createClient } from '@/lib/supabase/client'
 
@@ -17,12 +17,14 @@ import { createClient } from '@/lib/supabase/client'
  */
 export function DisplayNamePrompt() {
   const router = useRouter()
+  const pathname = usePathname()
   const [open, setOpen] = useState(false)
   const [name, setName] = useState('')
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
 
   useEffect(() => {
+    if (pathname !== '/trips/new') return
     const supabase = createClient()
 
     async function check() {
@@ -47,7 +49,7 @@ export function DisplayNamePrompt() {
       check()
     })
     return () => subscription.unsubscribe()
-  }, [])
+  }, [pathname])
 
   async function handleSave(e: React.FormEvent) {
     e.preventDefault()
@@ -69,7 +71,7 @@ export function DisplayNamePrompt() {
     router.refresh()
   }
 
-  if (!open) return null
+  if (!open || pathname !== '/trips/new') return null
 
   return (
     <div className="fixed inset-0 z-[100] flex items-center justify-center px-4"
@@ -97,7 +99,9 @@ export function DisplayNamePrompt() {
         )}
 
         <form onSubmit={handleSave} className="space-y-4">
+          <label htmlFor="guest-display-name" className="text-sm font-semibold">Your name</label>
           <input
+            id="guest-display-name"
             type="text"
             value={name}
             onChange={e => setName(e.target.value)}

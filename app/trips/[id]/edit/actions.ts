@@ -1,9 +1,10 @@
 'use server'
 
+import { travelDetails, type TravelInput } from '@/lib/trip-brief'
 import { createClient } from '@/lib/supabase/server'
 import { regenerateTripPacking } from '@/lib/trip-packing'
 
-export interface UpdateTripInput {
+export interface UpdateTripInput extends TravelInput {
   id: string
   name: string
   locationName: string
@@ -39,9 +40,22 @@ export async function updateTrip(input: UpdateTripInput): Promise<UpdateTripResu
   if (!validIsoDate(startDate) || !validIsoDate(endDate)) return bad('Invalid trip dates')
   if (endDate < startDate) return bad('End date must be on or after start date')
 
+  const travel = travelDetails(input)
+  if (travel.error) return bad(travel.error)
+
   const supabase = await createClient()
   const { data: { user } } = await supabase.auth.getUser()
   if (!user) return bad('You must be signed in')
+
+  const { data: current, error: readErr } = await supabase
+    .from('trips')
+    .select('lat, lng, start_date, end_date')
+    .eq('id', id)
+    .eq('creator_id', user.id)
+    .maybeSingle()
+  if (readErr || !current) return bad(readErr?.message ?? 'Trip not found')
+  const packingChanged = current.lat !== lat || current.lng !== lng ||
+    current.start_date !== startDate || current.end_date !== endDate
 
   const { error: updErr } = await supabase
     .from('trips')
@@ -52,13 +66,17 @@ export async function updateTrip(input: UpdateTripInput): Promise<UpdateTripResu
       lng,
       start_date: startDate,
       end_date: endDate,
+      ...travel.fields,
       description: description || null,
     })
     .eq('id', id)
     .eq('creator_id', user.id)
   if (updErr) return bad(updErr.message)
 
-  await regenerateTripPacking(supabase, id, user.id)
+  if (packingChanged) {
+    const result = await regenerateTripPacking(supabase, id, user.id)
+    if ('error' in result) return bad(`Trip saved, but packing was not refreshed: ${result.error}`)
+  }
   return { ok: true }
 }
 

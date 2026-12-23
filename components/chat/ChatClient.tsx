@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useRef } from 'react'
 import { createClient } from '@/lib/supabase/client'
+import { mergeMessages } from '@/lib/chat-messages'
 import { Avatar } from '@/components/trips/MemberList'
 import { format } from 'date-fns'
 import { Send, Pin, PinOff } from 'lucide-react'
@@ -22,18 +23,27 @@ interface Props {
   currentUser: { name: string; avatar_url: string | null }
   isCreator: boolean
   initialMessages: Message[]
+  initialPins: Message[]
 }
 
-export default function ChatClient({ tripId, currentUserId, currentUser, isCreator, initialMessages }: Props) {
+export default function ChatClient({ tripId, currentUserId, currentUser, isCreator, initialMessages, initialPins }: Props) {
   const supabase = createClient()
   const [messages, setMessages] = useState(initialMessages)
   const [input, setInput] = useState('')
   const [sending, setSending] = useState(false)
+  const [sendError, setSendError] = useState('')
+  const [pins, setPins] = useState(initialPins)
+  const [hasEarlier, setHasEarlier] = useState(initialMessages.length === 100)
+  const [loadingEarlier, setLoadingEarlier] = useState(false)
+  const [historyError, setHistoryError] = useState('')
+  const pendingId = useRef<string | null>(null)
+  const skipScroll = useRef(false)
   const bottomRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)
 
   // Scroll to bottom on new messages
   useEffect(() => {
+    if (skipScroll.current) { skipScroll.current = false; return }
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' })
   }, [messages])
 
@@ -51,7 +61,7 @@ export default function ChatClient({ tripId, currentUserId, currentUser, isCreat
             .select('*, users(id, name, avatar_url)')
             .eq('id', payload.new.id)
             .single()
-          if (msg) setMessages(prev => [...prev, msg as Message])
+          if (msg) setMessages(prev => mergeMessages(prev, [msg as Message]))
         }
       )
       .on(
@@ -59,6 +69,7 @@ export default function ChatClient({ tripId, currentUserId, currentUser, isCreat
         { event: 'UPDATE', schema: 'public', table: 'messages', filter: `trip_id=eq.${tripId}` },
         (payload) => {
           setMessages(prev => prev.map(m => m.id === payload.new.id ? { ...m, ...payload.new } : m))
+          supabase.from('messages').select('*, users(id, name, avatar_url)').eq('trip_id', tripId).eq('pinned', true).order('created_at').then(({ data }) => { if (data) setPins(data as Message[]) })
         }
       )
       .subscribe()
@@ -66,37 +77,58 @@ export default function ChatClient({ tripId, currentUserId, currentUser, isCreat
     return () => { supabase.removeChannel(channel) }
   }, [tripId, supabase])
 
-  async function sendMessage() {
-    if (!input.trim()) return
-    setSending(true)
-    const content = input.trim()
-    setInput('')
-
-    const { data: inserted } = await supabase.from('messages').insert({
-      trip_id: tripId,
-      user_id: currentUserId,
-      content,
-      pinned: false,
-    }).select('id').single()
-
-    if (inserted) {
-      // Fire-and-forget — push delivery shouldn't block the UI.
-      fetch('/api/push/notify-message', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ tripId, messageId: inserted.id }),
-      }).catch(() => { /* non-fatal */ })
+  async function loadEarlier() {
+    if (!messages.length || loadingEarlier) return
+    setLoadingEarlier(true)
+    setHistoryError('')
+    const { data, error } = await supabase.from('messages')
+      .select('*, users(id, name, avatar_url)').eq('trip_id', tripId)
+      .or(`created_at.lt.${messages[0].created_at},and(created_at.eq.${messages[0].created_at},id.lt.${messages[0].id})`)
+      .order('created_at', { ascending: false }).order('id', { ascending: false }).limit(100)
+    if (!error && data) {
+      skipScroll.current = true
+      setMessages(prev => [...(data as Message[]).reverse().filter(m => !prev.some(p => p.id === m.id)), ...prev])
+      setHasEarlier(data.length === 100)
+    } else {
+      setHistoryError('Could not load earlier messages. Please retry.')
     }
+    setLoadingEarlier(false)
+  }
 
+  async function sendMessage() {
+    if (!input.trim() || sending) return
+    setSending(true)
+    setSendError('')
+    const content = input.trim()
+    const id = pendingId.current ?? crypto.randomUUID()
+    pendingId.current = id
+    const { data, error } = await supabase.from('messages').insert({
+      id, trip_id: tripId, user_id: currentUserId, content, pinned: false,
+    }).select('*, users(id, name, avatar_url)').single()
+    let confirmed = data as Message | null
+    if (error) {
+      const existing = await supabase.from('messages').select('*, users(id, name, avatar_url)').eq('id', id).maybeSingle()
+      confirmed = existing.data as Message | null
+    }
+    if (confirmed) {
+      setMessages(prev => mergeMessages(prev, [confirmed!]))
+      setInput(prev => prev.trim() === content ? '' : prev)
+      pendingId.current = null
+      fetch('/api/push/notify-message', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tripId, messageId: id }) }).catch(() => {})
+    } else {
+      setSendError('Message could not be sent. Your draft is saved here; retry when connected.')
+    }
     setSending(false)
     inputRef.current?.focus()
   }
 
   async function togglePin(msg: Message) {
-    await supabase
+    const { error } = await supabase
       .from('messages')
       .update({ pinned: !msg.pinned })
       .eq('id', msg.id)
+    if (error) { setSendError('Could not update the pin. Please retry.'); return }
+    setPins(prev => msg.pinned ? prev.filter(pin => pin.id !== msg.id) : mergeMessages(prev, [{ ...msg, pinned: true }]))
     setMessages(prev => prev.map(m => m.id === msg.id ? { ...m, pinned: !m.pinned } : m))
   }
 
@@ -107,7 +139,7 @@ export default function ChatClient({ tripId, currentUserId, currentUser, isCreat
     }
   }
 
-  const pinnedMessages = messages.filter(m => m.pinned)
+  const pinnedMessages = pins
 
   return (
     <div className="flex flex-col flex-1 overflow-hidden">
@@ -125,6 +157,8 @@ export default function ChatClient({ tripId, currentUserId, currentUser, isCreat
 
       {/* Messages */}
       <div className="flex-1 overflow-y-auto px-4 py-4 space-y-4 pb-4">
+        {historyError && <p role="alert" className="text-sm">{historyError}</p>}
+        {hasEarlier && <button onClick={loadEarlier} disabled={loadingEarlier} className="underline text-sm">{loadingEarlier ? 'Loading…' : 'Load earlier messages'}</button>}
         {messages.length === 0 && (
           <div className="text-center text-stone-400 text-sm py-12">
             No messages yet — say hi to your crew! 👋
@@ -168,6 +202,7 @@ export default function ChatClient({ tripId, currentUserId, currentUser, isCreat
               {/* Pin action (creator only) */}
               {isCreator && (
                 <button
+                  aria-label={msg.pinned ? "Unpin message" : "Pin message"}
                   onClick={() => togglePin(msg)}
                   className="opacity-0 group-hover:opacity-100 self-center p-1 rounded-lg hover:bg-stone-100 transition-all text-stone-400 hover:text-amber-500"
                 >
@@ -180,6 +215,7 @@ export default function ChatClient({ tripId, currentUserId, currentUser, isCreat
         <div ref={bottomRef} />
       </div>
 
+      {sendError && <p role="alert" className="px-4 text-sm text-red-700">{sendError}</p>}
       {/* Input */}
       <div className="border-t px-4 py-3 shrink-0" style={{ borderColor: 'var(--hairline)', background: 'var(--canvas)' }}>
         <div className="flex items-end gap-2">
@@ -188,8 +224,9 @@ export default function ChatClient({ tripId, currentUserId, currentUser, isCreat
             style={{ background: 'var(--canvas-raised)', borderColor: 'var(--hairline-strong)' }}>
             <textarea
               ref={inputRef}
+              aria-label="Message the group"
               value={input}
-              onChange={e => setInput(e.target.value)}
+              onChange={e => { setInput(e.target.value); pendingId.current = null }}
               onKeyDown={handleKeyDown}
               placeholder="Message the group…"
               rows={1}
@@ -198,6 +235,7 @@ export default function ChatClient({ tripId, currentUserId, currentUser, isCreat
             />
           </div>
           <button
+            aria-label="Send message"
             onClick={sendMessage}
             disabled={!input.trim() || sending}
             className="w-9 h-9 rounded-full flex items-center justify-center text-white transition-opacity disabled:opacity-40 shrink-0"

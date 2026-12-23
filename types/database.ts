@@ -9,6 +9,10 @@ export interface Database {
   public: {
     Views: Record<string, never>
     Functions: {
+      reconcile_trip_packing: {
+        Args: { p_trip_id: string; p_lat: number; p_lng: number; p_start_date: string; p_end_date: string; p_items: Json }
+        Returns: void
+      }
       join_trip_by_invite: {
         Args: { code: string }
         Returns: void
@@ -21,6 +25,9 @@ export interface Database {
           location_name: string
           start_date: string
           end_date: string
+          arrival_time: string | null
+          departure_time: string | null
+          meeting_point: string | null
           member_count: number
         }>
       }
@@ -68,6 +75,9 @@ export interface Database {
           lng: number
           start_date: string
           end_date: string
+          arrival_time: string | null
+          departure_time: string | null
+          meeting_point: string | null
           description: string | null
           invite_code: string
           creator_id: string
@@ -81,6 +91,9 @@ export interface Database {
           lng: number
           start_date: string
           end_date: string
+          arrival_time?: string | null
+          departure_time?: string | null
+          meeting_point?: string | null
           description?: string | null
           invite_code: string
           creator_id: string
@@ -93,6 +106,9 @@ export interface Database {
           lng?: number
           start_date?: string
           end_date?: string
+          arrival_time?: string | null
+          departure_time?: string | null
+          meeting_point?: string | null
           description?: string | null
         }
         Relationships: []

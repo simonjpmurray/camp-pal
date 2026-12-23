@@ -3,7 +3,7 @@
 import { useEffect } from 'react'
 import { useRouter } from 'next/navigation'
 import { track } from '@vercel/analytics/react'
-import { createClient } from '@/lib/supabase/client'
+import { createClient, ensureVisitorSession } from '@/lib/supabase/client'
 
 /**
  * Signs the visitor in anonymously on first load if they have no session.
@@ -24,21 +24,21 @@ export function AnonymousAuth() {
 
   useEffect(() => {
     const supabase = createClient()
-    supabase.auth.getSession().then(({ data: { session } }) => {
-      if (session) return
-      supabase.auth.signInAnonymously().then(({ error }) => {
-        if (error) {
-          console.error(
-            '[CampFire] Anonymous sign-in failed. Is "Anonymous Sign-ins" ' +
-              'enabled in Supabase → Authentication → Providers?',
-            error.message
-          )
-          return
-        }
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
+      if (session?.user) localStorage.setItem('campfire:offline:identity', session.user.id)
+      else localStorage.removeItem('campfire:offline:identity')
+    })
+    let active = true
+    ensureVisitorSession().then(({ created, error }) => {
+      if (!active) return
+      if (error) {
+        console.error('[CampFire] Could not start a visitor session.', error.message)
+      } else if (created) {
         track('anon_session_created')
         router.refresh()
-      })
+      }
     })
+    return () => { active = false; subscription.unsubscribe() }
   }, [router])
 
   return null

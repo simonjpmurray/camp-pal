@@ -4,6 +4,7 @@ import { useState, useEffect } from 'react'
 import Link from 'next/link'
 import { createClient } from '@/lib/supabase/client'
 import AppNav from '@/components/ui/AppNav'
+import DarkModeToggle from '@/components/ui/DarkModeToggle'
 import { Loader2, Check, Mail } from 'lucide-react'
 
 export default function ProfilePage() {
@@ -56,7 +57,7 @@ export default function ProfilePage() {
 
   if (loading) {
     return (
-      <div className="flex min-h-screen" style={{ background: 'var(--background)' }}>
+      <div className="camp-shell" style={{ background: 'var(--background)' }}>
         <AppNav />
         <main className="flex-1 flex items-center justify-center">
           <Loader2 className="w-6 h-6 animate-spin text-stone-400" />
@@ -66,7 +67,7 @@ export default function ProfilePage() {
   }
 
   return (
-    <div className="flex min-h-screen" style={{ background: 'var(--background)' }}>
+    <div className="camp-shell" style={{ background: 'var(--background)' }}>
       <AppNav />
       <main className="flex-1 mx-auto w-full px-4 sm:px-6 py-6 pb-24 md:pb-6 max-w-2xl">
         <div className="kicker">Your account</div>
@@ -91,6 +92,7 @@ export default function ProfilePage() {
           </Link>
         )}
 
+        <div className="flex items-center justify-between mb-5"><span>Theme</span><DarkModeToggle /></div>
         <form onSubmit={handleSave} className="space-y-5">
           <div className="rounded-[4px] border bg-[var(--canvas-raised)] border-[color:var(--hairline)] p-5 space-y-4">
             <div>

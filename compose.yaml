@@ -1,0 +1,12 @@
+services:
+  campfire:
+    build: .
+    ports:
+      - "127.0.0.1:3000:3000"
+    environment:
+      NEXT_PUBLIC_SUPABASE_URL: ${NEXT_PUBLIC_SUPABASE_URL:-https://example.supabase.co}
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: ${NEXT_PUBLIC_SUPABASE_ANON_KEY:-local-preview-placeholder}
+    volumes:
+      - .:/app
+      - /app/node_modules
+      - /app/.next

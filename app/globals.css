@@ -14,7 +14,7 @@
   --ink: #1c1a17;             /* primary text, hard rules */
   --pine: #202c25;            /* dark blocks: sidebar, hero, footer */
   --pine-raised: #2a382f;     /* raised surfaces on pine */
-  --ember: #d4541e;           /* primary accent / CTAs (on light) */
+  --ember: #b33f10;           /* primary accent / CTAs (on light) */
   --ember-bright: #e86a2e;    /* accent on dark backgrounds */
   --dusk-blue: #46606b;       /* secondary — individual kit, info */
   --ochre: #bc8a36;           /* tertiary — recommended, scaled, pinned */
@@ -29,7 +29,7 @@
 
   /* Family Forest tokens — landing page (campfire.murraylabs.dev) */
   --meadow:      #e8f5e2;   /* lightest sage — hero panel bg */
-  --leaf:        #5c9e3a;   /* mid forest green — primary accent, buttons */
+  --leaf:        #3d7a22;   /* mid forest green — primary accent, buttons */
   --leaf-deep:   #3d7a22;   /* darker green — hover states */
   --canopy:      #2c5a18;   /* deep forest — footer, headings, nav icon */
   --sunlight:    #f5c842;   /* warm yellow accent — badges, logo dot */
@@ -186,26 +186,4 @@ html {
 .animate-in { animation: slide-in-from-bottom 0.3s ease-out; }
 .slide-in-from-bottom-2 { animation: slide-in-from-bottom 0.3s ease-out; }
 
-/* Landing-page tent pop-up — stagger 8 tents over ~2.3s, stay visible after */
-@keyframes tentPop {
-  0%   { transform: scale(0);    opacity: 0; }
-  55%  { transform: scale(1.2);  opacity: 1; }
-  80%  { transform: scale(0.92); opacity: 1; }
-  100% { transform: scale(1);    opacity: 1; }
-}
-.dtent {
-  transform-box: fill-box;
-  transform-origin: center bottom;
-  animation: tentPop 0.55s cubic-bezier(0.34, 1.56, 0.64, 1) both;
-}
-.dt1 { animation-delay: 0.45s; }
-.dt2 { animation-delay: 0.70s; }
-.dt3 { animation-delay: 0.95s; }
-.dt4 { animation-delay: 1.20s; }
-.dt5 { animation-delay: 1.45s; }
-.dt6 { animation-delay: 1.70s; }
-.dt7 { animation-delay: 1.95s; }
-.dt8 { animation-delay: 2.20s; }
-@media (prefers-reduced-motion: reduce) {
-  .dtent { opacity: 1; animation: none; }
-}
+:focus-visible { outline: 3px solid #f0823f; outline-offset: 3px; }

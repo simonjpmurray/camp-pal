@@ -32,8 +32,13 @@ export default async function ChatPage({ params }: { params: Promise<{ id: strin
     .from('messages')
     .select('*, users(id, name, avatar_url)')
     .eq('trip_id', id)
-    .order('created_at', { ascending: true })
+    .order('created_at', { ascending: false })
+    .order('id', { ascending: false })
     .limit(100)
+
+  const { data: pins } = await supabase.from('messages')
+    .select('*, users(id, name, avatar_url)').eq('trip_id', id).eq('pinned', true)
+    .order('created_at', { ascending: true })
 
   const { data: userProfile } = await supabase
     .from('users')
@@ -42,9 +47,9 @@ export default async function ChatPage({ params }: { params: Promise<{ id: strin
     .single()
 
   return (
-    <div className="flex min-h-screen" style={{ background: 'var(--background)' }}>
+    <div className="camp-shell flex flex-col h-[100dvh] overflow-hidden" style={{ background: 'var(--background)' }}>
       <AppNav />
-      <main className="flex-1 flex flex-col max-h-screen overflow-hidden">
+      <main className="flex-1 min-w-0 flex flex-col h-[100dvh] overflow-hidden pb-20 md:pb-0">
         {/* Header */}
         <div className="flex items-center gap-3 px-4 sm:px-6 py-4 border-b shrink-0"
           style={{ borderColor: 'var(--hairline)', background: 'var(--canvas-raised)' }}>
@@ -62,7 +67,8 @@ export default async function ChatPage({ params }: { params: Promise<{ id: strin
           currentUserId={user.id}
           currentUser={{ name: userProfile?.name ?? '', avatar_url: userProfile?.avatar_url ?? null }}
           isCreator={trip.creator_id === user.id}
-          initialMessages={(messages ?? []) as Array<{
+          initialPins={(pins ?? []) as Array<{ id: string; trip_id: string; user_id: string; content: string; pinned: boolean; created_at: string; users: { id: string; name: string; avatar_url: string | null } | null }>}
+          initialMessages={(messages ?? []).reverse() as Array<{
             id: string
             trip_id: string
             user_id: string

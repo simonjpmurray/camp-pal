@@ -21,7 +21,7 @@ export default function SidebarWeatherCompact({ tripId }: { tripId: string }) {
     let cancelled = false
     fetch(`/api/trips/${tripId}/weather`)
       .then(r => r.json())
-      .then(d => { if (!cancelled) { setForecast(d); setLoading(false) } })
+      .then(d => { if (!cancelled) { setForecast(d.forecast ?? null); setLoading(false) } })
       .catch(() => { if (!cancelled) { setError(true); setLoading(false) } })
     return () => { cancelled = true }
   }, [tripId])
