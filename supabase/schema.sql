@@ -190,9 +190,15 @@ drop policy if exists "Trip members can view trips" on public.trips;
 -- before the trip_members row exists (see createTrip in app/trips/new/actions.ts).
 create policy "Trip members can view trips" on public.trips for select
   using (auth.uid() = creator_id or public.is_trip_member(id, auth.uid()));
+-- Restrict new trips only. Existing guest organisers keep access to their trips.
 drop policy if exists "Authenticated users can create trips" on public.trips;
-create policy "Authenticated users can create trips" on public.trips for insert
-  with check (auth.uid() = creator_id);
+drop policy if exists "Permanent users can create trips" on public.trips;
+create policy "Permanent users can create trips" on public.trips for insert
+  to authenticated
+  with check (
+    (select auth.uid()) = creator_id
+    and ((select auth.jwt()) ->> 'is_anonymous') = 'false'
+  );
 drop policy if exists "Creators can update their trips" on public.trips;
 create policy "Creators can update their trips" on public.trips for update
   using (auth.uid() = creator_id);
@@ -312,7 +318,7 @@ returns trigger language plpgsql security definer set search_path = public as $$
 begin
   -- Anonymous users arrive with a null email and no metadata, so every fallback
   -- below can be null/empty — coalesce to '' to satisfy the NOT NULL on `name`.
-  -- The DisplayNamePrompt then asks anonymous users what to call them.
+  -- The invitation form asks guests what to call them.
   insert into public.users (id, email, name, avatar_url)
   values (
     new.id,
