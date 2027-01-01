@@ -44,6 +44,7 @@ export default function LocationPicker({ value, onChange }: Props) {
   const [showMap, setShowMap] = useState(false)
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const searchVersion = useRef(0)
+  const selectionVersion = useRef(0)
   const mapContainerRef = useRef<HTMLDivElement>(null)
   const mapRef = useRef<LeafletMap | null>(null)
   const markerRef = useRef<LeafletMarker | null>(null)
@@ -74,6 +75,7 @@ export default function LocationPicker({ value, onChange }: Props) {
 
   function handleQueryChange(e: React.ChangeEvent<HTMLInputElement>) {
     const val = e.target.value
+    selectionVersion.current++
     setQuery(val)
     const version = ++searchVersion.current
     setSearching(false)
@@ -86,11 +88,13 @@ export default function LocationPicker({ value, onChange }: Props) {
   }
 
   function selectResult(r: NominatimResult) {
+    selectionVersion.current++
     searchVersion.current++
     if (debounceRef.current) clearTimeout(debounceRef.current)
     setSearching(false)
     const loc = { name: shortenName(r.display_name), lat: parseFloat(r.lat), lng: parseFloat(r.lon) }
     onChange(loc)
+    setSearched(false)
     setQuery(loc.name)
     setResults([])
     setShowMap(true)
@@ -100,7 +104,7 @@ export default function LocationPicker({ value, onChange }: Props) {
     if (!showMap || !mapContainerRef.current || mapRef.current) return
 
     let cancelled = false
-    let lastReverse = 0
+    let reverseTimer: ReturnType<typeof setTimeout> | undefined
 
     async function initMap() {
       const L = (await import('leaflet')).default
@@ -127,31 +131,38 @@ export default function LocationPicker({ value, onChange }: Props) {
         markerRef.current = L.marker([initial.lat, initial.lng], { icon }).addTo(map as never) as unknown as LeafletMarker
       }
 
-      map.on('click', async (e) => {
+      map.on('click', (e) => {
         const { lat: clat, lng: clng } = e.latlng
+        const version = ++selectionVersion.current
+        searchVersion.current++
+        if (debounceRef.current) clearTimeout(debounceRef.current)
+        setResults([])
+        setSearched(false)
+        setSearching(false)
+        setSearchError(false)
+        const fallback = `${clat.toFixed(4)}, ${clng.toFixed(4)}`
+        onChangeRef.current({ name: fallback, lat: clat, lng: clng })
+        setQuery(fallback)
         if (markerRef.current) {
           markerRef.current.setLatLng([clat, clng])
         } else {
           markerRef.current = L.marker([clat, clng], { icon }).addTo(map as never) as unknown as LeafletMarker
         }
-        // Throttle reverse geocode to once per 500ms — Nominatim usage policy.
-        const now = Date.now()
-        if (now - lastReverse < 500) return
-        lastReverse = now
-        try {
-          const res = await fetch(`/api/reverse-geocode?lat=${clat}&lng=${clng}`)
-          if (!res.ok) {
-            onChangeRef.current({ name: `${clat.toFixed(4)}, ${clng.toFixed(4)}`, lat: clat, lng: clng })
-            setQuery(`${clat.toFixed(4)}, ${clng.toFixed(4)}`)
-            return
+        clearTimeout(reverseTimer)
+        reverseTimer = setTimeout(async () => {
+          if (cancelled || version !== selectionVersion.current) return
+          try {
+            const res = await fetch(`/api/reverse-geocode?lat=${clat}&lng=${clng}`)
+            if (!res.ok) return
+            const data = await res.json()
+            if (cancelled || version !== selectionVersion.current || !data?.display_name) return
+            const name = shortenName(data.display_name)
+            onChangeRef.current({ name, lat: clat, lng: clng })
+            setQuery(name)
+          } catch {
+            // The coordinates and fallback label were already committed.
           }
-          const d = await res.json()
-          const name = d?.display_name ? shortenName(d.display_name) : `${clat.toFixed(4)}, ${clng.toFixed(4)}`
-          onChangeRef.current({ name, lat: clat, lng: clng })
-          setQuery(name)
-        } catch {
-          onChangeRef.current({ name: `${clat.toFixed(4)}, ${clng.toFixed(4)}`, lat: clat, lng: clng })
-        }
+        }, 500)
       })
 
       mapRef.current = map
@@ -160,6 +171,7 @@ export default function LocationPicker({ value, onChange }: Props) {
     initMap()
     return () => {
       cancelled = true
+      clearTimeout(reverseTimer)
       if (mapRef.current) {
         mapRef.current.remove()
         mapRef.current = null

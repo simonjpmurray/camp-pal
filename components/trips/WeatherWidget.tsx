@@ -18,10 +18,12 @@ export default function WeatherWidget({ tripId }: { tripId: string }) {
   const [error, setError] = useState('')
 
   useEffect(() => {
-    fetch(`/api/trips/${tripId}/weather`)
-      .then(r => r.json())
-      .then(d => { setForecast(d); setLoading(false) })
-      .catch(() => { setError('Could not load forecast'); setLoading(false) })
+    const controller = new AbortController()
+    fetch(`/api/trips/${tripId}/weather`, { signal: controller.signal })
+      .then(r => { if (!r.ok) throw new Error(); return r.json() })
+      .then(d => { setError(''); setForecast(d); setLoading(false) })
+      .catch(() => { if (controller.signal.aborted) return; setError('Could not load forecast'); setLoading(false) })
+    return () => controller.abort()
   }, [tripId])
 
   if (loading) return <div className="text-sm text-stone-400 animate-pulse">Loading forecast…</div>
@@ -31,7 +33,7 @@ export default function WeatherWidget({ tripId }: { tripId: string }) {
 
   return (
     <div>
-      <p className="text-sm mb-3">{forecast.status === 'stale' ? 'Stale forecast' : 'Current forecast'} · {forecast.startDate} – {forecast.endDate}{forecast.fetchedAt ? ` · Updated ${new Date(forecast.fetchedAt).toLocaleString()}` : ''}</p>
+      <p className="text-sm mb-3">{forecast.status === 'stale' ? 'Stale forecast' : 'Current forecast'}{forecast.partial && ' (partial)'} · {forecast.startDate} – {forecast.endDate}{forecast.fetchedAt ? ` · Updated ${new Date(forecast.fetchedAt).toLocaleString()}` : ''}</p>
       {/* Summary */}
       <div className="flex gap-4 text-sm text-stone-600 mb-4">
         <span className="flex items-center gap-1">
@@ -46,7 +48,7 @@ export default function WeatherWidget({ tripId }: { tripId: string }) {
 
       {/* Day-by-day */}
       <div className="flex gap-2 overflow-x-auto pb-1">
-        {data.days.slice(0, 7).map(day => (
+        {data.days.map(day => (
           <div key={day.date} className="flex flex-col items-center gap-1.5 min-w-[52px]">
             <span className="text-xs text-stone-400 font-medium">
               {format(new Date(day.date + 'T12:00:00'), 'EEE')}

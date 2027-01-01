@@ -1,54 +1,6 @@
-import { NextRequest, NextResponse } from 'next/server'
-import { createClient } from '@/lib/supabase/server'
-import { getInternalSecret } from '@/lib/internal-secret'
+import type { NextRequest } from 'next/server'
+import { notifyEvent } from '@/lib/push-delivery'
 
 export async function POST(req: NextRequest) {
-  const supabase = await createClient()
-  const { data: { user } } = await supabase.auth.getUser()
-  if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
-
-  const body = await req.json().catch(() => null)
-  const tripId = body && typeof body.tripId === 'string' ? body.tripId : null
-  if (!tripId) return NextResponse.json({ error: 'Invalid payload' }, { status: 400 })
-
-  const { data: callerMember } = await supabase
-    .from('trip_members')
-    .select('id')
-    .eq('trip_id', tripId)
-    .eq('user_id', user.id)
-    .maybeSingle()
-  if (!callerMember) return NextResponse.json({ error: 'Not a member' }, { status: 403 })
-
-  const { data: members } = await supabase
-    .from('trip_members')
-    .select('user_id')
-    .eq('trip_id', tripId)
-    .neq('user_id', user.id)
-  const otherIds = (members ?? []).map(m => m.user_id)
-  if (!otherIds.length) return NextResponse.json({ ok: true })
-
-  const [{ data: trip }, { data: profile }] = await Promise.all([
-    supabase.from('trips').select('name').eq('id', tripId).maybeSingle(),
-    supabase.from('users').select('name').eq('id', user.id).maybeSingle(),
-  ])
-  const tripName = trip?.name ?? 'your trip'
-  const joinerName = profile?.name?.trim() || (user.email?.split('@')[0] ?? 'Someone')
-
-  const appUrl = process.env.NEXT_PUBLIC_APP_URL ?? ''
-  await fetch(`${appUrl}/api/push/send`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'Authorization': `Bearer ${getInternalSecret()}`,
-    },
-    body: JSON.stringify({
-      tripId,
-      userIds: otherIds,
-      title: `${joinerName} joined ${tripName}! 🏕️`,
-      body: `Your crew is growing — ${joinerName} just joined the trip.`,
-      tag: 'member-joined',
-    }),
-  })
-
-  return NextResponse.json({ ok: true })
+  return notifyEvent(req, 'join')
 }

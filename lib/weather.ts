@@ -9,12 +9,36 @@ export interface DayForecast {
 }
 
 export interface Forecast {
+  timezone?: string
   days: DayForecast[]
   tempMaxOverall: number
   tempMinOverall: number
   maxPrecipProbability: number
   totalPrecipitation: number
   maxWindspeed: number
+}
+
+export function summarizeForecast(days: DayForecast[], timezone?: string): Forecast {
+  return {
+    days, timezone,
+    tempMaxOverall: days.length ? Math.max(...days.map(d => d.tempMax)) : 0,
+    tempMinOverall: days.length ? Math.min(...days.map(d => d.tempMin)) : 0,
+    maxPrecipProbability: days.length ? Math.max(...days.map(d => d.precipitationProbabilityMax)) : 0,
+    totalPrecipitation: days.reduce((sum, d) => sum + d.precipitationSum, 0),
+    maxWindspeed: days.length ? Math.max(...days.map(d => d.windspeedMax)) : 0,
+  }
+}
+
+export function campsiteDate(timezone: string, now = new Date()): string {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: timezone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(now)
+}
+
+export function remainingForecast(forecast: Forecast, start: string, end: string, now = new Date()): Forecast | null {
+  // Old cache entries lack campsite timezone metadata; refetch rather than use UTC.
+  if (!forecast.timezone || !Array.isArray(forecast.days)) return null
+  let today: string
+  try { today = campsiteDate(forecast.timezone, now) } catch { return null }
+  return summarizeForecast(forecast.days.filter(day => day?.date >= start && day.date >= today && day.date <= end), forecast.timezone)
 }
 
 // WMO weather code → description
@@ -44,19 +68,21 @@ export async function fetchWeather(lat: number, lng: number, startDate: string, 
       'weathercode',
     ].join(','),
     timezone: 'auto',
-    start_date: startDate,
-    end_date: endDate,
+    // Let the provider resolve the campsite's local date and supported window.
+    // Sending the original trip start fails for ongoing trips.
+    forecast_days: '16',
     temperature_unit: 'celsius',
     windspeed_unit: 'kmh',
     precipitation_unit: 'mm',
   })
 
-  const res = await fetch(`https://api.open-meteo.com/v1/forecast?${params}`)
+  const res = await fetch(`https://api.open-meteo.com/v1/forecast?${params}`, { signal: AbortSignal.timeout(15000) })
   if (!res.ok) throw new Error('Weather fetch failed')
 
   const json = await res.json()
   const d = json.daily
 
+  if (!Array.isArray(d?.time) || !d.time.length || !json.timezone) throw new Error('Empty forecast')
   const days: DayForecast[] = d.time.map((date: string, i: number) => ({
     date,
     tempMax: d.temperature_2m_max[i],
@@ -67,14 +93,7 @@ export async function fetchWeather(lat: number, lng: number, startDate: string, 
     weatherCode: d.weathercode[i],
   }))
 
-  return {
-    days,
-    tempMaxOverall: Math.max(...days.map(d => d.tempMax)),
-    tempMinOverall: Math.min(...days.map(d => d.tempMin)),
-    maxPrecipProbability: Math.max(...days.map(d => d.precipitationProbabilityMax)),
-    totalPrecipitation: days.reduce((s, d) => s + d.precipitationSum, 0),
-    maxWindspeed: Math.max(...days.map(d => d.windspeedMax)),
-  }
+  return summarizeForecast(days.filter(day => day.date >= startDate && day.date <= endDate), json.timezone)
 }
 
 export { describeCode }

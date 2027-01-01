@@ -13,10 +13,11 @@ npm run dev      # Next.js dev server (Turbopack) on :3000
 npm run build    # Production build
 npm run start    # Production server
 npm run lint     # ESLint
-node --test tests/*.test.mjs
+npm test         # Helper regressions
+npm run test:db  # Disposable Docker PostgreSQL tests
 ```
 
-Use Node 22.18+ or Node 24 for the TypeScript tests. Type-checking happens via `tsc` implicitly through `next build`; for a faster check run `npx tsc --noEmit`.
+Use Node 24 for the TypeScript tests. Type-checking happens via `tsc` implicitly through `next build`; for a faster check run `npx tsc --noEmit`.
 
 Path alias `@/*` resolves to the repo root (e.g. `@/lib/supabase/server`).
 
@@ -49,7 +50,7 @@ RLS policies are defined in `supabase/schema.sql` and versioned in `supabase/mig
 - `itemType: 'group' | 'personal' | 'scaled'` — drives claim semantics in the UI. `scaled` items also carry a `scaledMultiplier` (`per_person` / `per_night` / `per_person_per_night`).
 - `highlight(forecast)` — pure function returning `{ level: 'red'|'yellow'|'grey', reason }` based on the Open-Meteo `Forecast` for the trip dates. This is how rain jackets get flagged red when rain is forecast.
 
-`POST /api/trips/[id]/generate-packing` (route handler) materialises templates into the `packing_items` table for a trip, calling `lib/weather.ts` to fetch and `scaleQuantity` to expand scaled items. `item_claims` is the join table tracking who's bringing what.
+`POST /api/trips/[id]/generate-packing` (route handler) materialises templates into the `packing_items` table for a trip, calling `lib/weather.ts` to fetch and passing template bases to `reconcile_trip_packing`, which scales inside the membership transaction. `item_claims` is the join table tracking who's bringing what.
 
 ### Weather
 
@@ -57,7 +58,7 @@ RLS policies are defined in `supabase/schema.sql` and versioned in `supabase/mig
 
 ### PWA + service worker
 
-`public/sw.js` is hand-written; it's registered by `components/ui/PushSetup.tsx` on mount and handles web-push notifications (VAPID). Web push uses `lib/push.ts` and `web-push` server-side via `/api/push/{subscribe,send,notify-join}`.
+`public/sw.js` is hand-written; it's registered by `components/ui/PushSetup.tsx` on mount and handles web-push notifications (VAPID). Web push uses `lib/push.ts` and `lib/push-delivery.ts` via `/api/push/{subscribe,send,notify-join,notify-message}`. See REVIEW.md for the notification outbox and migration order.
 
 **Gotcha:** the service worker caches JS chunks. After renaming exports/imports, browser sessions can hit `module factory not available` errors. Fix is browser-side: DevTools → Application → Storage → Clear site data, then reload. Consider this before assuming a code bug.
 

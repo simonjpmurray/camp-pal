@@ -1,3 +1,4 @@
+\set ON_ERROR_STOP on
 -- Run after schema.sql on a local Supabase test database only.
 begin;
 insert into auth.users (id, is_anonymous) values

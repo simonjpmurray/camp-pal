@@ -8,6 +8,8 @@
    working while they are progressively restyled.
    ============================================================ */
 :root {
+  --font-nunito: 'Nunito Variable';
+  --font-space-mono: 'Space Mono';
   /* New semantic palette */
   --canvas: #efe8d8;          /* primary paper background */
   --canvas-raised: #fbf7ee;   /* cards / inputs on canvas */

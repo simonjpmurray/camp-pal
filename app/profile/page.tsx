@@ -15,6 +15,7 @@ export default function ProfilePage() {
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [saved, setSaved] = useState(false)
+  const [saveError, setSaveError] = useState('')
 
   useEffect(() => {
     let cancelled = false
@@ -49,10 +50,20 @@ export default function ProfilePage() {
 
   async function handleSave(e: React.FormEvent) {
     e.preventDefault()
+    if (!name.trim() || Array.from(name).length > 80) {
+      setSaveError('Enter a display name between 1 and 80 characters.')
+      return
+    }
     setSaving(true)
-    await supabase.rpc('update_my_profile', { new_name: name })
-    setSaving(false)
-    setSaved(true)
+    setSaveError('')
+    setSaved(false)
+    try {
+      const { error } = await supabase.rpc('update_my_profile', { new_name: name })
+      if (error) throw error
+      setName(name.trim())
+      setSaved(true)
+    } catch { setSaveError('Could not save your profile. Please retry.') }
+    finally { setSaving(false) }
     setTimeout(() => setSaved(false), 2000)
   }
 
@@ -96,13 +107,16 @@ export default function ProfilePage() {
         {!isAnonymous && <Link className="account-link inline-block mb-5" href="/login?mode=password&redirectTo=/profile">Change password</Link>}
         <div className="flex items-center justify-between mb-5"><span>Theme</span><DarkModeToggle /></div>
         <form onSubmit={handleSave} className="space-y-5">
+          {saveError && <p role="alert">{saveError}</p>}
           <div className="rounded-[4px] border bg-[var(--canvas-raised)] border-[color:var(--hairline)] p-5 space-y-4">
             <div>
-              <label className="block kicker mb-2">Display name</label>
+              <label htmlFor="profile-name" className="block kicker mb-2">Display name</label>
               <input
+                id="profile-name"
+                disabled={saving}
                 type="text"
                 value={name}
-                onChange={e => setName(e.target.value)}
+                onChange={e => { setName(e.target.value); setSaved(false) }}
                 required
                 className="w-full border rounded-[3px] border-[color:var(--hairline-strong)] px-4 py-2.5 text-sm outline-none transition-shadow"
                 onFocus={e => e.target.style.boxShadow = '0 0 0 2px #d4541e40'}
@@ -110,8 +124,9 @@ export default function ProfilePage() {
               />
             </div>
             <div>
-              <label className="block kicker mb-2">Email</label>
+              <label htmlFor="profile-email" className="block kicker mb-2">Email</label>
               <input
+                id="profile-email"
                 type="email"
                 value={email}
                 disabled

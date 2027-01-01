@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useMemo, useCallback, useEffect, useRef } from 'react'
+import { useId, useState, useMemo, useCallback, useEffect, useRef } from 'react'
 import { createClient } from '@/lib/supabase/client'
 import type { PackingItem, WeatherHighlight, ItemType, ScaledMultiplier } from '@/types/database'
 import { CATEGORIES, scaleQuantity } from '@/lib/packing'
@@ -21,18 +21,24 @@ interface Claim {
   users: { id: string; name: string; avatar_url: string | null } | null
 }
 
+type ItemChange = Pick<PackingItem, 'id'> & Partial<PackingItem>
+
+type ClaimChange = { upsert: Claim } | { remove: string }
+
 const NOTE_MAX = 280
 
 // Optional note / gear-suggestion textarea, shared by the group & personal
 // claim editors. The parent owns the value; we cap length here as the app-layer
 // guard (the DB also has a 280-char CHECK as defense-in-depth).
 function NoteTextarea({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+  const id = useId()
   return (
     <div>
-      <label className="block text-xs text-stone-500 mb-1">
+      <label htmlFor={id} className="block text-xs text-stone-500 mb-1">
         Add a note or suggest alternative gear (optional)
       </label>
       <textarea
+        id={id}
         value={value}
         onChange={e => onChange(e.target.value.slice(0, NOTE_MAX))}
         rows={2}
@@ -315,8 +321,8 @@ function GroupItemRow({
   isCreator: boolean
   memberCount: number
   nightCount: number
-  onClaimsChange: (itemId: string, newClaims: Claim[]) => void
-  onItemUpdate: (item: PackingItem) => void
+  onClaimsChange: (change: ClaimChange) => void
+  onItemUpdate: (item: ItemChange) => void
 }) {
   const supabase = createClient()
   const myClaim = claims.find(c => c.user_id === currentUserId)
@@ -332,7 +338,7 @@ function GroupItemRow({
 
   const isScaled = getItemType(item) === 'scaled'
   const suggestedQty = isScaled
-    ? scaleQuantity(1, item.scaled_multiplier, memberCount, nightCount)
+    ? scaleQuantity(item.base_quantity ?? 1, item.scaled_multiplier, memberCount, nightCount)
     : null
 
   // Populate the editor from the current claim before opening it.
@@ -351,7 +357,7 @@ function GroupItemRow({
       .select('*, users(id, name, avatar_url)')
       .single()
     if (data) {
-      onClaimsChange(item.id, [...claims, data as Claim])
+      onClaimsChange({ upsert: data as Claim })
       setEditing(false)
     } else {
       setClaimError(error?.message ?? 'Could not save your claim. Please retry.')
@@ -370,7 +376,7 @@ function GroupItemRow({
       .select('*, users(id, name, avatar_url)')
       .single()
     if (data) {
-      onClaimsChange(item.id, claims.map(c => c.id === myClaim.id ? data as Claim : c))
+      onClaimsChange({ upsert: data as Claim })
       setEditing(false)
     } else {
       setClaimError(error?.message ?? 'Could not save your claim. Please retry.')
@@ -381,21 +387,25 @@ function GroupItemRow({
   async function unclaim() {
     if (!myClaim) return
     setLoading(true)
-    await supabase.from('item_claims').delete().eq('id', myClaim.id)
-    onClaimsChange(item.id, claims.filter(c => c.id !== myClaim.id))
-    setLoading(false)
+    setClaimError('')
+    try {
+      const { data, error } = await supabase.from('item_claims').delete().eq('id', myClaim.id).select('id').single()
+      if (error || !data) throw error
+      onClaimsChange({ remove: myClaim.id })
+    } catch {
+      setClaimError('Could not remove your claim. Please retry.')
+    } finally {
+      setLoading(false)
+    }
   }
 
   async function saveItemQty() {
     setLoading(true)
-    const { data } = await supabase
-      .from('packing_items')
-      .update({ quantity: Math.max(1, itemQty) })
-      .eq('id', item.id)
-      .select()
-      .single()
-    if (data) onItemUpdate(data as PackingItem)
-    setEditingItemQty(false)
+    setClaimError('')
+    const quantity = Math.max(1, itemQty)
+    const { error } = await supabase.rpc('set_item_quantity_override', { p_item_id: item.id, p_quantity: quantity })
+    if (!error) { onItemUpdate({ id: item.id, quantity, quantity_override: quantity }); setEditingItemQty(false) }
+    else setClaimError('Could not save quantity. Please retry.')
     setLoading(false)
   }
 
@@ -461,10 +471,10 @@ function GroupItemRow({
               item={item}
               isCreator={isCreator}
               onChange={async (level) => {
-                const prev = item.priority_override
-                onItemUpdate({ ...item, priority_override: level })
+                setClaimError('')
                 const { error } = await supabase.rpc('set_item_priority_override', { p_item_id: item.id, p_priority: level })
-                if (error) onItemUpdate({ ...item, priority_override: prev })
+                if (error) setClaimError('Could not update priority. Please retry.')
+                else onItemUpdate({ id: item.id, priority_override: level })
               }}
             />
             <ItemTypeBadge
@@ -474,13 +484,15 @@ function GroupItemRow({
                 const update: { item_type: ItemType; scaled_multiplier?: ScaledMultiplier | null } = { item_type: newType }
                 if (newType !== 'scaled') update.scaled_multiplier = null
                 else if (!item.scaled_multiplier) update.scaled_multiplier = 'per_person'
-                const { data } = await supabase
+                setClaimError('')
+                const { data, error } = await supabase
                   .from('packing_items')
                   .update(update)
                   .eq('id', item.id)
                   .select()
                   .single()
-                if (data) onItemUpdate(data as PackingItem)
+                if (error || !data) setClaimError('Could not update item type. Please retry.')
+                else onItemUpdate({ id: item.id, item_type: data.item_type, scaled_multiplier: data.scaled_multiplier })
               }}
             />
             </div>
@@ -492,9 +504,9 @@ function GroupItemRow({
                 <div className="flex items-center gap-2">
                   <span className="text-xs text-stone-500">Total needed:</span>
                   <div className="flex items-center gap-1 border border-stone-200 rounded-lg overflow-hidden bg-white">
-                    <button onClick={() => setItemQty(q => Math.max(1, q - 1))} className="px-2 py-0.5 text-stone-500 hover:bg-stone-50">−</button>
+                    <button aria-label="Decrease total needed" onClick={() => setItemQty(q => Math.max(1, q - 1))} className="px-2 py-0.5 text-stone-500 hover:bg-stone-50">−</button>
                     <span className="px-2 text-xs font-medium text-stone-700">{itemQty}</span>
-                    <button onClick={() => setItemQty(q => q + 1)} className="px-2 py-0.5 text-stone-500 hover:bg-stone-50">+</button>
+                    <button aria-label="Increase total needed" onClick={() => setItemQty(q => q + 1)} className="px-2 py-0.5 text-stone-500 hover:bg-stone-50">+</button>
                   </div>
                   <button onClick={saveItemQty} disabled={loading} className="text-xs font-medium px-2 py-0.5 rounded-lg text-white" style={{ background: 'var(--forest)' }}>
                     {loading ? '…' : 'Save'}
@@ -502,7 +514,7 @@ function GroupItemRow({
                   <button onClick={() => { setEditingItemQty(false); setItemQty(item.quantity) }} className="text-xs text-stone-400">Cancel</button>
                 </div>
               ) : (
-                <button onClick={() => setEditingItemQty(true)} className="text-xs text-stone-400 underline hover:text-stone-600">
+                <button onClick={() => { setItemQty(item.quantity); setEditingItemQty(true) }} className="text-xs text-stone-400 underline hover:text-stone-600">
                   Override quantity
                 </button>
               )}
@@ -541,7 +553,7 @@ function GroupItemRow({
                     Add note
                   </button>
                 )}
-                <button onClick={unclaim} className="text-xs text-red-400 underline hover:text-red-600">
+                <button onClick={unclaim} disabled={loading} className="text-xs text-red-400 underline hover:text-red-600">
                   Unclaim
                 </button>
               </div>
@@ -550,15 +562,15 @@ function GroupItemRow({
         </div>
       </div>
 
+      {claimError && <p role="alert" className="text-sm text-red-700">{claimError}</p>}
       {/* Full-width editor (drops below the row when editing) */}
       {editing && (
         <div className="mt-3 space-y-2">
-          {claimError && <p role="alert" className="text-sm text-red-700">{claimError}</p>}
           <div className="flex items-center gap-2 flex-wrap">
             <div className="flex items-center gap-1 border border-stone-200 rounded-lg overflow-hidden bg-white">
-              <button onClick={() => setQty(q => Math.max(1, q - 1))} className="px-2 py-1 text-stone-500 hover:bg-stone-50">−</button>
+              <button aria-label="Decrease claim quantity" onClick={() => setQty(q => Math.max(1, q - 1))} className="px-2 py-1 text-stone-500 hover:bg-stone-50">−</button>
               <span className="px-2 text-sm font-medium text-stone-700">{qty}</span>
-              <button onClick={() => setQty(q => q + 1)} className="px-2 py-1 text-stone-500 hover:bg-stone-50">+</button>
+              <button aria-label="Increase claim quantity" onClick={() => setQty(q => q + 1)} className="px-2 py-1 text-stone-500 hover:bg-stone-50">+</button>
             </div>
             <button
               onClick={myClaim ? updateClaim : claimItem}
@@ -593,8 +605,8 @@ function PersonalItemRow({
   tripId: string
   members: Member[]
   isCreator: boolean
-  onClaimsChange: (itemId: string, newClaims: Claim[]) => void
-  onItemUpdate: (item: PackingItem) => void
+  onClaimsChange: (change: ClaimChange) => void
+  onItemUpdate: (item: ItemChange) => void
 }) {
   const supabase = createClient()
   const myClaim = claims.find(c => c.user_id === currentUserId)
@@ -612,13 +624,13 @@ function PersonalItemRow({
     if (myClaim?.confirmed) {
       const { error } = await supabase.from('item_claims').delete().eq('id', myClaim.id).select('id').single()
       if (error) setSaveError('Couldn’t unmark this item. Try again.')
-      else onClaimsChange(item.id, claims.filter(c => c.id !== myClaim.id))
+      else onClaimsChange({ remove: myClaim.id })
     } else {
       const query = myClaim
         ? supabase.from('item_claims').update({ confirmed: true }).eq('id', myClaim.id)
         : supabase.from('item_claims').insert({ item_id: item.id, trip_id: tripId, user_id: currentUserId, quantity_claimed: 1, confirmed: true })
       const { data } = await query.select('*, users(id, name, avatar_url)').single()
-      if (data) onClaimsChange(item.id, [...claims.filter(c => c.id !== myClaim?.id), data as Claim])
+      if (data) onClaimsChange({ upsert: data as Claim })
       else setSaveError('Couldn’t mark this item packed. Try again.')
     }
     setLoading(false)
@@ -631,16 +643,23 @@ function PersonalItemRow({
 
   async function saveNote() {
     if (!myClaim) return
+    setSaveError('')
     setLoading(true)
-    const { data } = await supabase
-      .from('item_claims')
-      .update({ note: note.trim() || null })
-      .eq('id', myClaim.id)
-      .select('*, users(id, name, avatar_url)')
-      .single()
-    if (data) onClaimsChange(item.id, claims.map(c => c.id === myClaim.id ? data as Claim : c))
-    setEditingNote(false)
-    setLoading(false)
+    try {
+      const { data, error } = await supabase
+        .from('item_claims')
+        .update({ note: note.trim() || null })
+        .eq('id', myClaim.id)
+        .select('*, users(id, name, avatar_url)')
+        .single()
+      if (error || !data) throw error
+      onClaimsChange({ upsert: data as Claim })
+      setEditingNote(false)
+    } catch {
+      setSaveError('Could not save note. Please retry.')
+    } finally {
+      setLoading(false)
+    }
   }
 
   const essential = effectiveHighlight(item) === 'red'
@@ -694,10 +713,10 @@ function PersonalItemRow({
               item={item}
               isCreator={isCreator}
               onChange={async (level) => {
-                const prev = item.priority_override
-                onItemUpdate({ ...item, priority_override: level })
+                setSaveError('')
                 const { error } = await supabase.rpc('set_item_priority_override', { p_item_id: item.id, p_priority: level })
-                if (error) onItemUpdate({ ...item, priority_override: prev })
+                if (error) setSaveError('Could not update priority. Please retry.')
+                else onItemUpdate({ id: item.id, priority_override: level })
               }}
             />
             <ItemTypeBadge
@@ -707,13 +726,15 @@ function PersonalItemRow({
                 const update: { item_type: ItemType; scaled_multiplier?: ScaledMultiplier | null } = { item_type: newType }
                 if (newType !== 'scaled') update.scaled_multiplier = null
                 else if (!item.scaled_multiplier) update.scaled_multiplier = 'per_person'
-                const { data } = await supabase
+                setSaveError('')
+                const { data, error } = await supabase
                   .from('packing_items')
                   .update(update)
                   .eq('id', item.id)
                   .select()
                   .single()
-                if (data) onItemUpdate(data as PackingItem)
+                if (error || !data) setSaveError('Could not update item type. Please retry.')
+                else onItemUpdate({ id: item.id, item_type: data.item_type, scaled_multiplier: data.scaled_multiplier })
               }}
             />
             </div>
@@ -752,12 +773,13 @@ export default function PackingListClient({
   isCreator,
   initialItems,
   initialClaims,
-  members,
+  members: initialMembers,
   nightCount,
 }: Props) {
   const supabase = createClient()
   const [items, setItems] = useState(initialItems)
   const [claims, setClaims] = useState(initialClaims)
+  const [members, setMembers] = useState(initialMembers)
   const [filter, setFilter] = useState<Filter>(initialGroup ? 'all' : 'needed')
   const [offlineStatus, setOfflineStatus] = useState('')
   const [refreshError, setRefreshError] = useState('')
@@ -777,75 +799,76 @@ export default function PackingListClient({
   const memberCount = Math.max(1, members.length)
   const supabaseRef = useRef(supabase)
 
-  function handleClaimsChange(itemId: string, newClaims: Claim[]) {
+  function handleClaimsChange(change: ClaimChange) {
     setClaims(prev => {
       const byId = new Map(prev.map(c => [c.id, c]))
-      for (const c of newClaims) byId.set(c.id, c)
-      // Drop any stale claims for this item that weren't included in newClaims.
-      const incomingIds = new Set(newClaims.map(c => c.id))
-      return Array.from(byId.values()).filter(c => c.item_id !== itemId || incomingIds.has(c.id))
+      if ('remove' in change) byId.delete(change.remove)
+      else byId.set(change.upsert.id, change.upsert)
+      return Array.from(byId.values())
     })
   }
 
-  function handleItemUpdate(updated: PackingItem) {
-    setItems(prev => prev.map(i => i.id === updated.id ? updated : i))
+  function handleItemUpdate(updated: ItemChange) {
+    setItems(prev => prev.map(i => i.id === updated.id ? { ...i, ...updated } : i))
   }
 
   // Realtime: keep claims in sync when other members claim/unclaim items.
   useEffect(() => {
     const sb = supabaseRef.current
-    const channel = sb
-      .channel(`packing-claims:${tripId}`)
-      .on(
-        'postgres_changes',
-        { event: 'INSERT', schema: 'public', table: 'item_claims', filter: `trip_id=eq.${tripId}` },
-        async (payload) => {
-          const newRow = payload.new as { id: string }
-          const { data } = await sb
-            .from('item_claims')
-            .select('*, users(id, name, avatar_url)')
-            .eq('id', newRow.id)
-            .maybeSingle()
-          if (data) setClaims(prev => prev.some(c => c.id === data.id) ? prev : [...prev, data as Claim])
-        }
-      )
-      .on(
-        'postgres_changes',
-        { event: 'UPDATE', schema: 'public', table: 'item_claims', filter: `trip_id=eq.${tripId}` },
-        async (payload) => {
-          const updated = payload.new as { id: string }
-          const { data } = await sb
-            .from('item_claims')
-            .select('*, users(id, name, avatar_url)')
-            .eq('id', updated.id)
-            .maybeSingle()
-          if (data) setClaims(prev => prev.map(c => c.id === data.id ? data as Claim : c))
-        }
-      )
-      .on(
-        'postgres_changes',
-        { event: 'DELETE', schema: 'public', table: 'item_claims', filter: `trip_id=eq.${tripId}` },
-        (payload) => {
-          const deleted = payload.old as { id: string }
-          setClaims(prev => prev.filter(c => c.id !== deleted.id))
-        }
-      )
-      .on(
-        'postgres_changes',
-        { event: '*', schema: 'public', table: 'packing_items', filter: `trip_id=eq.${tripId}` },
-        async () => {
-          const { data } = await sb
-            .from('packing_items')
-            .select('*')
-            .eq('trip_id', tripId)
-            .order('category')
-            .order('name')
-          if (data) setItems(data)
-        }
-      )
+    let disposed = false
+    let latestMembers = 0
+    const requests = new Map<string, symbol>()
+    async function refreshClaim(id: string) {
+      const token = Symbol()
+      requests.set(id, token)
+      const { data } = await sb.from('item_claims').select('*, users(id, name, avatar_url)')
+        .eq('trip_id', tripId).eq('id', id).maybeSingle()
+      if (disposed || requests.get(id) !== token) return
+      requests.delete(id)
+      if (data) handleClaimsChange({ upsert: data as Claim })
+    }
+
+    async function refreshMembers() {
+      const request = ++latestMembers
+      const { data } = await sb.from('trip_members').select('users(id, name, avatar_url)').eq('trip_id', tripId)
+      if (disposed || request !== latestMembers || !data) return
+      const crew = data.flatMap(row => row.users ? [row.users] : [])
+      if (!crew.some(member => member.id === currentUserId)) {
+        window.location.replace('/dashboard')
+        return
+      }
+      setMembers(crew)
+      const active = new Set(crew.map(member => member.id))
+      setClaims(prev => prev.filter(c => active.has(c.user_id)))
+    }
+
+    const filter = `trip_id=eq.${tripId}`
+    const channel = sb.channel(`packing-claims:${tripId}`)
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'item_claims', filter },
+        payload => refreshClaim(payload.new.id))
+      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'item_claims', filter },
+        payload => refreshClaim(payload.new.id))
+      // Supabase only supplies primary keys on DELETE. Match IDs locally or
+      // reload this trip through RLS instead of filtering on missing trip_id.
+      .on('postgres_changes', { event: 'DELETE', schema: 'public', table: 'item_claims' },
+        payload => {
+          requests.delete(payload.old.id)
+          setClaims(prev => prev.filter(c => c.id !== payload.old.id))
+        })
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'trip_members', filter }, refreshMembers)
+      .on('postgres_changes', { event: 'DELETE', schema: 'public', table: 'trip_members' }, refreshMembers)
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'packing_items', filter },
+        payload => {
+          const item = payload.new as PackingItem
+          setItems(prev => prev.some(i => i.id === item.id) ? prev : [...prev, item])
+        })
+      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'packing_items', filter },
+        payload => handleItemUpdate(payload.new as PackingItem))
+      .on('postgres_changes', { event: 'DELETE', schema: 'public', table: 'packing_items' },
+        payload => setItems(prev => prev.filter(item => item.id !== payload.old.id)))
       .subscribe()
-    return () => { sb.removeChannel(channel) }
-  }, [tripId])
+    return () => { disposed = true; sb.removeChannel(channel) }
+  }, [tripId, currentUserId])
 
   const claimsByItem = useMemo(() => {
     const map: Record<string, Claim[]> = {}
@@ -921,12 +944,10 @@ export default function PackingListClient({
         const body = await response.json().catch(() => null)
         throw new Error(body?.error || 'Could not refresh packing advice.')
       }
-      const [{ data: freshItems }, { data: freshClaims }] = await Promise.all([
-        supabase.from('packing_items').select('*').eq('trip_id', tripId).order('category').order('name'),
-        supabase.from('item_claims').select('*, users(id, name, avatar_url)').eq('trip_id', tripId),
-      ])
-      if (freshItems) setItems(freshItems)
-      if (freshClaims) setClaims(freshClaims as Claim[])
+      const { data: freshItems } = await supabase.from('packing_items').select('*')
+        .eq('trip_id', tripId).order('category').order('name')
+      if (!freshItems) throw new Error('Could not reload packing data. Please retry.')
+      setItems(freshItems)
     } catch (error) {
       setRefreshError(error instanceof Error ? error.message : 'Could not refresh packing advice.')
     } finally {
@@ -937,6 +958,8 @@ export default function PackingListClient({
   // Open the inline add form for a specific category section, pre-filling the
   // (implied) category and defaulting the item type to match the active tab.
   function openAddForSection(sectionKey: string, category: string, keyPrefix: string) {
+    if (addingRef.current) return
+    setAddError('')
     setNewItemName('')
     setNewItemCategory(category)
     setNewItemQty(1)
@@ -945,26 +968,34 @@ export default function PackingListClient({
     setAddingSection(sectionKey)
   }
 
+  const addingRef = useRef(false)
+  const [adding, setAdding] = useState(false)
+  const [addError, setAddError] = useState('')
   async function addCustomItem() {
-    if (!newItemName.trim()) return
-    const insert = {
-      trip_id: tripId,
-      category: newItemCategory,
-      name: newItemName.trim(),
-      quantity: newItemQty,
-      is_custom: true,
-      weather_highlight: 'grey' as const,
-      item_type: newItemType,
-      scaled_multiplier: newItemType === 'scaled' ? newItemMultiplier : null,
-    }
-    const { data } = await supabase.from('packing_items').insert(insert).select().single()
-    if (data) {
-      setItems(prev => [...prev, data])
+    if (!newItemName.trim() || addingRef.current) return
+    addingRef.current = true
+    setAdding(true)
+    setAddError('')
+    try {
+      const insert = {
+        trip_id: tripId,
+        category: newItemCategory,
+        name: newItemName.trim(),
+        quantity: newItemType === 'scaled' ? 1 : newItemQty,
+        is_custom: true,
+        weather_highlight: 'grey' as const,
+        item_type: newItemType,
+        scaled_multiplier: newItemType === 'scaled' ? newItemMultiplier : null,
+      }
+      const { data, error } = await supabase.from('packing_items').insert(insert).select().single()
+      if (error || !data) throw error ?? new Error('No item saved')
+      setItems(prev => prev.some(row => row.id === data.id) ? prev : [...prev, data])
       setNewItemName('')
       setNewItemQty(1)
       setNewItemType('group')
       setAddingSection(null)
-    }
+    } catch { setAddError('Could not add item. Please retry.') }
+    finally { addingRef.current = false; setAdding(false) }
   }
 
   // Subtle "+ Add item" affordance rendered at the top of each category section.
@@ -984,8 +1015,11 @@ export default function PackingListClient({
     }
     return (
       <div className="rounded-xl border border-stone-200 bg-stone-50/60 p-3 space-y-3">
+        {addError && <p role="alert">{addError}</p>}
         <input
           autoFocus
+          aria-label="Custom item name"
+          disabled={adding}
           value={newItemName}
           onChange={e => setNewItemName(e.target.value)}
           onKeyDown={e => { if (e.key === 'Enter') addCustomItem(); if (e.key === 'Escape') setAddingSection(null) }}
@@ -996,6 +1030,7 @@ export default function PackingListClient({
         />
         <div className="flex gap-2 flex-wrap">
           <select
+            aria-label="Item type"
             value={newItemType}
             onChange={e => setNewItemType(e.target.value as ItemType)}
             className="border border-stone-200 rounded-xl px-3 py-2 text-sm outline-none bg-white"
@@ -1006,14 +1041,15 @@ export default function PackingListClient({
           </select>
           {newItemType !== 'scaled' && (
             <div className="flex items-center gap-1 border border-stone-200 rounded-xl overflow-hidden bg-white">
-              <button onClick={() => setNewItemQty(q => Math.max(1, q - 1))} className="px-3 py-2 text-stone-500 hover:bg-stone-50">−</button>
+              <button aria-label="Decrease custom item quantity" onClick={() => setNewItemQty(q => Math.max(1, q - 1))} className="px-3 py-2 text-stone-500 hover:bg-stone-50">−</button>
               <span className="px-2 text-sm font-medium">{newItemQty}</span>
-              <button onClick={() => setNewItemQty(q => q + 1)} className="px-3 py-2 text-stone-500 hover:bg-stone-50">+</button>
+              <button aria-label="Increase custom item quantity" onClick={() => setNewItemQty(q => q + 1)} className="px-3 py-2 text-stone-500 hover:bg-stone-50">+</button>
             </div>
           )}
         </div>
         {newItemType === 'scaled' && (
           <select
+            aria-label="Quantity scaling"
             value={newItemMultiplier}
             onChange={e => setNewItemMultiplier(e.target.value as ScaledMultiplier)}
             className="w-full border border-stone-200 rounded-xl px-3 py-2 text-sm outline-none bg-white"
@@ -1026,13 +1062,14 @@ export default function PackingListClient({
         <div className="flex gap-2">
           <button
             onClick={addCustomItem}
-            disabled={!newItemName.trim()}
+            disabled={!newItemName.trim() || adding}
             className="flex-1 text-sm font-medium py-2 rounded-xl text-white disabled:opacity-50"
             style={{ background: 'var(--forest)' }}
           >
             Add item
           </button>
           <button
+            disabled={adding}
             onClick={() => setAddingSection(null)}
             className="px-4 text-sm text-stone-500 hover:text-stone-700"
           >
