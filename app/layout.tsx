@@ -1,23 +1,12 @@
 import type { Metadata, Viewport } from 'next'
-import { Nunito, Space_Mono } from 'next/font/google'
+import '@fontsource-variable/nunito/wght.css'
+import '@fontsource-variable/nunito/wght-italic.css'
+import '@fontsource/space-mono/latin-400.css'
+import '@fontsource/space-mono/latin-700.css'
 import './globals.css'
 import './camp.css'
 import { Analytics } from '@vercel/analytics/next'
 
-// Family Forest type system — rounded, friendly Nunito + Space Mono for data labels
-const nunito = Nunito({
-  subsets: ['latin'],
-  variable: '--font-nunito',
-  style: ['normal', 'italic'],
-  weight: ['400', '500', '600', '700', '800', '900'],
-  display: 'swap',
-})
-const spaceMono = Space_Mono({
-  subsets: ['latin'],
-  variable: '--font-space-mono',
-  weight: ['400', '700'],
-  display: 'swap',
-})
 import { OfflineIdentity } from '@/components/auth/OfflineIdentity'
 
 export const metadata: Metadata = {
@@ -55,7 +44,7 @@ const darkModeScript = `
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" suppressHydrationWarning className={`h-full ${nunito.variable} ${spaceMono.variable}`}>
+    <html lang="en" suppressHydrationWarning className="h-full">
       <head>
         <link rel="apple-touch-icon" href="/icons/icon-192.png" />
         <script dangerouslySetInnerHTML={{ __html: darkModeScript }} />

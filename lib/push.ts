@@ -19,8 +19,8 @@ export async function registerServiceWorker(): Promise<ServiceWorkerRegistration
   }
 
   try {
-    const reg = await navigator.serviceWorker.register('/sw.js', { scope: '/' })
-    return reg
+    await navigator.serviceWorker.register('/sw.js', { scope: '/' })
+    return await navigator.serviceWorker.ready
   } catch (err) {
     console.error('SW registration failed', err)
     return null
@@ -43,11 +43,12 @@ export async function subscribeToPush(registration: ServiceWorkerRegistration): 
 }
 
 export async function savePushSubscription(sub: PushSubscription) {
-  await fetch('/api/push/subscribe', {
+  const response = await fetch('/api/push/subscribe', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(sub.toJSON()),
   })
+  if (!response.ok) throw new Error('Could not save notification settings. Please retry.')
 }
 
 function urlBase64ToUint8Array(base64String: string): Uint8Array<ArrayBuffer> {
@@ -65,4 +66,24 @@ export async function requestNotificationPermission(): Promise<boolean> {
   if (Notification.permission === 'granted') return true
   const result = await Notification.requestPermission()
   return result === 'granted'
+}
+
+export async function revokeDevicePush() {
+  if (!('serviceWorker' in navigator)) return
+  const reg = await navigator.serviceWorker.getRegistration('/')
+  const sub = await reg?.pushManager?.getSubscription()
+  if (!sub) return
+  const response = await fetch('/api/push/subscribe', {
+    method: 'DELETE', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ endpoint: sub.endpoint }),
+  })
+  if (!response.ok) throw new Error('Could not disable notifications. Please retry sign out.')
+  if (!await sub.unsubscribe()) throw new Error('Could not unsubscribe this device. Please retry sign out.')
+  const notifications = await reg?.getNotifications?.() ?? []
+  notifications.forEach(n => n.close())
+}
+
+// Serialize setup and logout across tabs sharing a browser push subscription.
+export function withPushLock(action: () => Promise<void>) {
+  return navigator.locks ? navigator.locks.request('campfire-push', action) : action()
 }

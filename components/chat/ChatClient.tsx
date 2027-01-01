@@ -18,6 +18,7 @@ interface Message {
 }
 
 interface Props {
+  initialLoadFailed?: boolean
   tripId: string
   currentUserId: string
   currentUser: { name: string; avatar_url: string | null }
@@ -26,7 +27,7 @@ interface Props {
   initialPins: Message[]
 }
 
-export default function ChatClient({ tripId, currentUserId, currentUser, isCreator, initialMessages, initialPins }: Props) {
+export default function ChatClient({ initialLoadFailed = false, tripId, currentUserId, currentUser, isCreator, initialMessages, initialPins }: Props) {
   const supabase = createClient()
   const [messages, setMessages] = useState(initialMessages)
   const [input, setInput] = useState('')
@@ -35,7 +36,8 @@ export default function ChatClient({ tripId, currentUserId, currentUser, isCreat
   const [pins, setPins] = useState(initialPins)
   const [hasEarlier, setHasEarlier] = useState(initialMessages.length === 100)
   const [loadingEarlier, setLoadingEarlier] = useState(false)
-  const [historyError, setHistoryError] = useState('')
+  const [historyError, setHistoryError] = useState(initialLoadFailed ? 'Could not load messages. Please retry.' : '')
+  const [initialFailed, setInitialFailed] = useState(initialLoadFailed)
   const pendingId = useRef<string | null>(null)
   const skipScroll = useRef(false)
   const bottomRef = useRef<HTMLDivElement>(null)
@@ -76,6 +78,19 @@ export default function ChatClient({ tripId, currentUserId, currentUser, isCreat
 
     return () => { supabase.removeChannel(channel) }
   }, [tripId, supabase])
+
+  async function retryInitial() {
+    const [history, pinned] = await Promise.all([
+      supabase.from('messages').select('*, users(id, name, avatar_url)').eq('trip_id', tripId).order('created_at', { ascending: false }).order('id', { ascending: false }).limit(100),
+      supabase.from('messages').select('*, users(id, name, avatar_url)').eq('trip_id', tripId).eq('pinned', true).order('created_at'),
+    ])
+    if (history.error || pinned.error) return
+    setMessages(prev => mergeMessages(prev, history.data as Message[]))
+    setPins(pinned.data as Message[])
+    setHasEarlier(history.data.length === 100)
+    setInitialFailed(false)
+    setHistoryError('')
+  }
 
   async function loadEarlier() {
     if (!messages.length || loadingEarlier) return
@@ -126,7 +141,7 @@ export default function ChatClient({ tripId, currentUserId, currentUser, isCreat
     const { error } = await supabase
       .from('messages')
       .update({ pinned: !msg.pinned })
-      .eq('id', msg.id)
+      .eq('id', msg.id).select('id').single()
     if (error) { setSendError('Could not update the pin. Please retry.'); return }
     setPins(prev => msg.pinned ? prev.filter(pin => pin.id !== msg.id) : mergeMessages(prev, [{ ...msg, pinned: true }]))
     setMessages(prev => prev.map(m => m.id === msg.id ? { ...m, pinned: !m.pinned } : m))
@@ -158,8 +173,9 @@ export default function ChatClient({ tripId, currentUserId, currentUser, isCreat
       {/* Messages */}
       <div className="flex-1 overflow-y-auto px-4 py-4 space-y-4 pb-4">
         {historyError && <p role="alert" className="text-sm">{historyError}</p>}
+        {initialFailed && <button onClick={retryInitial}>Retry loading messages</button>}
         {hasEarlier && <button onClick={loadEarlier} disabled={loadingEarlier} className="underline text-sm">{loadingEarlier ? 'Loading…' : 'Load earlier messages'}</button>}
-        {messages.length === 0 && (
+        {!initialFailed && messages.length === 0 && (
           <div className="text-center text-stone-400 text-sm py-12">
             No messages yet — say hi to your crew! 👋
           </div>
@@ -204,7 +220,7 @@ export default function ChatClient({ tripId, currentUserId, currentUser, isCreat
                 <button
                   aria-label={msg.pinned ? "Unpin message" : "Pin message"}
                   onClick={() => togglePin(msg)}
-                  className="opacity-0 group-hover:opacity-100 self-center p-1 rounded-lg hover:bg-stone-100 transition-all text-stone-400 hover:text-amber-500"
+                  className="opacity-0 group-hover:opacity-100 focus:opacity-100 self-center p-1 rounded-lg hover:bg-stone-100 transition-all text-stone-400 hover:text-amber-500"
                 >
                   {msg.pinned ? <PinOff className="w-3.5 h-3.5" /> : <Pin className="w-3.5 h-3.5" />}
                 </button>

@@ -5,11 +5,13 @@ import Link from 'next/link'
 import { usePathname, useRouter } from 'next/navigation'
 import { CircleUserRound, ExternalLink, LogOut, Mail, Moon, Plus, Sun, Tent, User } from 'lucide-react'
 import { createClient } from '@/lib/supabase/client'
+import { revokeDevicePush, withPushLock } from '@/lib/push'
 import Brand from './Brand'
 import NotificationBell from './NotificationBell'
 import TripNav from '@/components/trips/TripNav'
 
 export default function AppNav() {
+  const [logoutError, setLogoutError] = useState('')
   const pathname = usePathname()
   const tripId = pathname.match(/^\/trips\/([0-9a-f-]{36})(?:\/|$)/i)?.[1]
   const router = useRouter()
@@ -36,6 +38,7 @@ export default function AppNav() {
     <div className="camp-wrap">
       <Brand href="/dashboard" />
       {tripId && <TripNav tripId={tripId} pathname={pathname} />}
+      {logoutError && <p role="alert">{logoutError}</p>}
       <div className="camp-tools">
         <Link className="trips-link" href="/dashboard"><Tent size={18} /> Trips</Link>
         <NotificationBell />
@@ -56,7 +59,13 @@ export default function AppNav() {
               const auth = createClient().auth
               const { data: { user } } = await auth.getUser()
               if (user?.is_anonymous !== false) return router.refresh()
-              await auth.signOut({ scope: 'local' })
+              try {
+                await withPushLock(async () => {
+                  await revokeDevicePush()
+                  const { error } = await auth.signOut({ scope: 'local' })
+                  if (error) throw error
+                })
+              } catch { setLogoutError('Sign out failed. Please retry to safely disconnect notifications.'); return }
               router.push('/')
               router.refresh()
             }}><LogOut />Sign out</button> : <Link href="/login?mode=signup"><Mail />Create account</Link>}

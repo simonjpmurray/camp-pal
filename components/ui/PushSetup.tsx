@@ -2,10 +2,12 @@
 
 import { useEffect, useState } from 'react'
 import { usePathname } from 'next/navigation'
-import { registerServiceWorker, subscribeToPush, savePushSubscription, requestNotificationPermission } from '@/lib/push'
+import { withPushLock, registerServiceWorker, subscribeToPush, savePushSubscription, requestNotificationPermission } from '@/lib/push'
+import { createClient } from '@/lib/supabase/client'
 import { Bell, X } from 'lucide-react'
 
 export default function PushSetup({ open }: { open: boolean }) {
+  const [error, setError] = useState('')
   const pathname = usePathname()
   const [subscribed, setSubscribed] = useState(false)
   const [dismissed, setDismissed] = useState(false)
@@ -15,33 +17,39 @@ export default function PushSetup({ open }: { open: boolean }) {
 
     // Register the SW (or, in dev, tear down any stale one) first — must run
     // regardless of whether the push banner was previously dismissed.
-    registerServiceWorker()
-
-    const already = localStorage.getItem('push-setup-dismissed')
-    if (already) return
-
-    // Check existing permission
-    if ('Notification' in window) {
-      if (Notification.permission === 'granted') {
-        setupPush()
+    void registerServiceWorker()
+    let timer: ReturnType<typeof setTimeout>
+    const { data: { subscription } } = createClient().auth.onAuthStateChange((_event, session) => {
+      clearTimeout(timer)
+      setSubscribed(false)
+      setError('')
+      if (session && 'Notification' in window && Notification.permission === 'granted') {
+        timer = setTimeout(() => {
+          void setupPush().catch(() => setError('Could not enable notifications. Please retry.'))
+        }, 0)
       }
-    }
+    })
+    return () => { clearTimeout(timer); subscription.unsubscribe() }
   }, [])
 
   async function setupPush() {
-    const reg = await registerServiceWorker()
-    if (!reg) return
-    const sub = await subscribeToPush(reg)
-    if (sub) {
+    await withPushLock(async () => {
+      const { data: { user } } = await createClient().auth.getUser()
+      if (!user) return
+      const reg = await registerServiceWorker()
+      if (!reg) throw new Error('Service worker unavailable')
+      const sub = await subscribeToPush(reg)
+      if (!sub) throw new Error('Push subscription unavailable')
       await savePushSubscription(sub)
       setSubscribed(true)
-    }
+      setError('')
+    })
   }
 
   async function handleEnable() {
     const granted = await requestNotificationPermission()
     if (granted) {
-      await setupPush()
+      try { await setupPush(); setError('') } catch { setError('Could not enable notifications. Please retry.') }
     } else {
       dismiss()
     }
@@ -52,8 +60,8 @@ export default function PushSetup({ open }: { open: boolean }) {
     setDismissed(true)
   }
 
-  if (!open || typeof Notification === 'undefined' || Notification.permission !== 'default' ||
-    localStorage.getItem('push-setup-dismissed') || !/^\/trips\/[0-9a-f-]{36}(?:\/|$)/i.test(pathname) || dismissed || subscribed) return null
+  if (!open || typeof Notification === 'undefined' || (Notification.permission !== 'default' && !error) ||
+    (!error && localStorage.getItem('push-setup-dismissed')) || !/^\/trips\/[0-9a-f-]{36}(?:\/|$)/i.test(pathname) || dismissed || subscribed) return null
 
   return (
     <div className="fixed bottom-24 md:bottom-6 inset-x-4 md:left-auto md:right-6 md:max-w-sm z-50 animate-in slide-in-from-bottom-2">
@@ -64,6 +72,7 @@ export default function PushSetup({ open }: { open: boolean }) {
             <Bell className="w-5 h-5" style={{ color: 'var(--forest)' }} />
           </div>
           <div className="flex-1 min-w-0">
+            {error && <p role="alert">{error}</p>}
             <p className="text-sm font-semibold text-stone-800">Stay in the loop</p>
             <p className="text-xs text-stone-500 mt-0.5">
               Get notified when your crew joins, claims items, or sends messages.

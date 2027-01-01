@@ -12,18 +12,17 @@ export default function NotificationBell() {
   const supabase = createClient()
   const supabaseRef = useRef(supabase)
   const [open, setOpen] = useState(false)
-  const [notifications, setNotifications] = useState<Notification[]>([])
+  const [rows, setNotifications] = useState<Notification[]>([])
   const [userId, setUserId] = useState<string | null>(null)
+  const notifications = rows.filter(row => row.user_id === userId)
+  const [error, setError] = useState('')
   const dropdownRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
-    let active = true
-    const sb = supabaseRef.current
-    sb.auth.getUser().then(({ data }) => {
-      if (!active || !data.user) return
-      setUserId(data.user.id)
+    const { data: { subscription } } = supabaseRef.current.auth.onAuthStateChange((_event, session) => {
+      setUserId(session?.user.id ?? null)
     })
-    return () => { active = false }
+    return () => subscription.unsubscribe()
   }, [])
 
   useEffect(() => {
@@ -31,14 +30,18 @@ export default function NotificationBell() {
     const sb = supabaseRef.current
     let cancelled = false
 
+    let version = 0
     async function load() {
-      const { data } = await sb
+      const current = ++version
+      const { data, error } = await sb
         .from('notifications')
         .select('*')
         .eq('user_id', userId!)
         .order('created_at', { ascending: false })
         .limit(20)
-      if (!cancelled && data) setNotifications(data)
+      if (cancelled || current !== version) return
+      setError(error ? 'Could not load notifications. Reopen to retry.' : '')
+      if (data) setNotifications(data)
     }
     load()
 
@@ -48,14 +51,12 @@ export default function NotificationBell() {
       .channel(channelName)
       .on(
         'postgres_changes',
-        { event: 'INSERT', schema: 'public', table: 'notifications', filter: `user_id=eq.${userId}` },
-        (payload) => {
-          setNotifications(prev => [payload.new as Notification, ...prev].slice(0, 20))
-        }
+        { event: '*', schema: 'public', table: 'notifications', filter: `user_id=eq.${userId}` },
+        load
       )
-      .subscribe()
+      .subscribe(status => { if (status === 'SUBSCRIBED') void load() })
     return () => { cancelled = true; sb.removeChannel(channel) }
-  }, [userId])
+  }, [userId, open])
 
   useEffect(() => {
     if (!open) return
@@ -74,16 +75,26 @@ export default function NotificationBell() {
     if (!userId) return
     const unreadIds = notifications.filter(n => !n.read).map(n => n.id)
     if (!unreadIds.length) return
-    setNotifications(prev => prev.map(n => ({ ...n, read: true })))
-    await supabase.from('notifications').update({ read: true }).in('id', unreadIds)
+    const { data, error } = await supabase.from('notifications').update({ read: true }).in('id', unreadIds).select('id')
+    if (error || data?.length !== unreadIds.length) {
+      setError('Could not mark all notifications as read. Please retry.')
+      return
+    }
+    setError('')
+    setNotifications(prev => prev.map(n => unreadIds.includes(n.id) ? { ...n, read: true } : n))
   }
 
   return (
-    <div className="relative" ref={dropdownRef}>
+    <div className="relative" ref={dropdownRef} onKeyDown={event => {
+      if (event.key === 'Escape' && open) {
+        setOpen(false)
+        dropdownRef.current?.querySelector('button')?.focus()
+      }
+    }}>
       <button
         onClick={() => setOpen(o => !o)}
         className="relative p-2 rounded-xl text-stone-400 hover:text-stone-600 hover:bg-stone-100 transition-colors"
-        aria-label="Notifications"
+        aria-label="Notifications" aria-expanded={open}
       >
         <Bell className="w-4 h-4" />
         {unreadCount > 0 && (
@@ -110,9 +121,10 @@ export default function NotificationBell() {
               </button>
             )}
           </div>
+          {error && <p role="alert" className="p-3 text-sm">{error}</p>}
           {notifications.length === 0 ? (
             <div className="px-4 py-8 text-center text-sm text-stone-400">
-              No notifications yet
+              {!error && 'No notifications yet'}
             </div>
           ) : (
             <ul className="divide-y divide-stone-100">

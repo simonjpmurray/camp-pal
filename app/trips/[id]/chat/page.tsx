@@ -28,7 +28,7 @@ export default async function ChatPage({ params }: { params: Promise<{ id: strin
 
   if (!membership) redirect('/dashboard')
 
-  const { data: messages } = await supabase
+  const { data: messages, error: messagesError } = await supabase
     .from('messages')
     .select('*, users(id, name, avatar_url)')
     .eq('trip_id', id)
@@ -36,7 +36,7 @@ export default async function ChatPage({ params }: { params: Promise<{ id: strin
     .order('id', { ascending: false })
     .limit(100)
 
-  const { data: pins } = await supabase.from('messages')
+  const { data: pins, error: pinsError } = await supabase.from('messages')
     .select('*, users(id, name, avatar_url)').eq('trip_id', id).eq('pinned', true)
     .order('created_at', { ascending: true })
 
@@ -53,7 +53,7 @@ export default async function ChatPage({ params }: { params: Promise<{ id: strin
         {/* Header */}
         <div className="flex items-center gap-3 px-4 sm:px-6 py-4 border-b shrink-0"
           style={{ borderColor: 'var(--hairline)', background: 'var(--canvas-raised)' }}>
-          <Link href={`/trips/${id}`} className="p-2 rounded-[3px] hover:opacity-70 transition-opacity">
+          <Link aria-label="Back to trip" href={`/trips/${id}`} className="p-2 rounded-[3px] hover:opacity-70 transition-opacity">
             <ArrowLeft className="w-4 h-4" style={{ color: 'var(--muted-text)' }} />
           </Link>
           <div>
@@ -63,6 +63,7 @@ export default async function ChatPage({ params }: { params: Promise<{ id: strin
         </div>
 
         <ChatClient
+          initialLoadFailed={!!messagesError || !!pinsError}
           tripId={id}
           currentUserId={user.id}
           currentUser={{ name: userProfile?.name ?? '', avatar_url: userProfile?.avatar_url ?? null }}

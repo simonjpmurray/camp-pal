@@ -113,6 +113,7 @@ const ITEMS: PackingItemTemplate[] = [
 ]
 
 export interface GeneratedItem {
+  base_quantity: number
   generated_key: string
   category: string
   name: string
@@ -151,6 +152,7 @@ export function generatePackingList(
       : item.quantity
     return {
       generated_key: item.key,
+      base_quantity: item.quantity,
       category: item.category,
       name: item.name,
       quantity,

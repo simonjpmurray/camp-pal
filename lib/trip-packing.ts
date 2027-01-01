@@ -1,6 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { Database } from '@/types/database'
-import { fetchWeather, type Forecast } from '@/lib/weather'
+import { fetchWeather, remainingForecast, type Forecast } from '@/lib/weather'
 import { generatePackingList } from '@/lib/packing'
 import { differenceInCalendarDays, parseISO } from 'date-fns'
 
@@ -27,30 +27,34 @@ export type ForecastResult = {
   startDate: string
   endDate: string
   fetchedAt: string | null
+  partial: boolean
 }
 
 export async function getForecastResult(
   supabase: SB, tripId: string, lat: number, lng: number, startDate: string, endDate: string,
 ): Promise<ForecastResult> {
   const key = `${lat},${lng},${startDate},${endDate}`
-  const base = { startDate, endDate }
-  const today = new Date().toISOString().slice(0, 10)
-  const lastDay = new Date(Date.now() + 15 * 86400000).toISOString().slice(0, 10)
-  if (startDate < today || endDate > lastDay) return { ...base, status: 'outside-window', forecast: null, fetchedAt: null }
+  const base = { startDate, endDate, partial: false }
+  const dates = (forecast: Forecast) => ({
+    startDate: forecast.days[0]?.date ?? startDate,
+    endDate: forecast.days.at(-1)?.date ?? endDate,
+    partial: forecast.days[0]?.date !== startDate || forecast.days.at(-1)?.date !== endDate,
+  })
   const { data: cache } = await supabase.from('weather_cache').select('fetched_at, forecast_json').eq('trip_id', tripId).maybeSingle()
   const stored = cache?.forecast_json as { key?: string; forecast?: Forecast } | null
-  const valid = stored?.key === key && stored.forecast?.days?.length ? stored.forecast : null
+  const remaining = stored?.key === key && stored.forecast?.days?.length ? remainingForecast(stored.forecast, startDate, endDate) : null
+  const valid = remaining?.days.length ? remaining : null
   if (valid && cache && Date.now() - new Date(cache.fetched_at).getTime() < WEATHER_CACHE_MS) {
-    return { ...base, status: 'current', forecast: valid, fetchedAt: cache.fetched_at }
+    return { ...dates(valid), status: 'current', forecast: valid, fetchedAt: cache.fetched_at }
   }
   try {
     const forecast = await fetchWeather(lat, lng, startDate, endDate)
-    if (!forecast.days.length) throw new Error('Empty forecast')
+    if (!forecast.days.length) return { ...base, status: 'outside-window', forecast: null, fetchedAt: null }
     const fetchedAt = new Date().toISOString()
     await supabase.from('weather_cache').upsert({ trip_id: tripId, fetched_at: fetchedAt, forecast_json: { key, forecast } as never }, { onConflict: 'trip_id' })
-    return { ...base, status: 'current', forecast, fetchedAt }
+    return { ...dates(forecast), status: 'current', forecast, fetchedAt }
   } catch {
-    return { ...base, status: valid ? 'stale' : 'unavailable', forecast: valid, fetchedAt: valid && cache ? cache.fetched_at : null }
+    return { ...(valid ? dates(valid) : base), status: valid ? 'stale' : 'unavailable', forecast: valid, fetchedAt: valid && cache ? cache.fetched_at : null }
   }
 }
 
@@ -93,18 +97,13 @@ export async function regenerateTripPacking(
     .maybeSingle()
   if (!member) return { error: 'Not a member', status: 403 }
 
-  const { count: rawMemberCount } = await supabase
-    .from('trip_members')
-    .select('id', { count: 'exact', head: true })
-    .eq('trip_id', tripId)
-  const memberCount = Math.max(1, rawMemberCount ?? 1)
   const nightCount = tripNights(trip.start_date, trip.end_date)
 
   const weather = await getForecastResult(
     supabase, tripId, trip.lat, trip.lng, trip.start_date, trip.end_date,
   )
 
-  const items = generatePackingList(weather.forecast ?? FALLBACK_FORECAST, memberCount, nightCount)
+  const items = generatePackingList(weather.forecast ?? FALLBACK_FORECAST, 1, nightCount)
     .map(item => weather.forecast ? item : { ...item, highlight_reason: null })
   const { error: refreshError } = await supabase.rpc('reconcile_trip_packing', {
     p_trip_id: tripId, p_lat: trip.lat, p_lng: trip.lng,
@@ -113,6 +112,12 @@ export async function regenerateTripPacking(
   })
   if (refreshError) return { error: refreshError.message, status: 500 }
 
+  // The RPC computes quantities under the trip lock. This count is informational.
+  const { count: rawMemberCount } = await supabase
+    .from('trip_members')
+    .select('id', { count: 'exact', head: true })
+    .eq('trip_id', tripId)
+  const memberCount = Math.max(1, rawMemberCount ?? 1)
   return { ok: true, itemCount: items.length, memberCount, nightCount }
 }
 

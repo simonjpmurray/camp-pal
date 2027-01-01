@@ -9,6 +9,12 @@ export interface Database {
   public: {
     Views: Record<string, never>
     Functions: {
+      claim_push_deliveries: {
+        Args: { p_event_id: string | null; p_kind: string | null; p_actor_id: string | null; p_trip_id: string | null }
+        Returns: Array<{ subscription_id: string; recipient_id: string; subscription: Json; trip_id: string; kind: string }>
+      }
+      set_item_quantity_override: { Args: { p_item_id: string; p_quantity: number | null }; Returns: undefined }
+
       reconcile_trip_packing: {
         Args: { p_trip_id: string; p_lat: number; p_lng: number; p_start_date: string; p_end_date: string; p_items: Json }
         Returns: void
@@ -154,6 +160,10 @@ export interface Database {
           trip_id: string
           category: string
           name: string
+          base_quantity: number | null
+          quantity_override: number | null
+          generated_quantity: number | null
+          generated_key: string | null
           quantity: number
           is_custom: boolean
           weather_highlight: WeatherHighlight
@@ -310,6 +320,7 @@ export interface Database {
         Row: {
           id: string
           user_id: string
+          endpoint: string
           subscription: Json
           created_at: string
         }

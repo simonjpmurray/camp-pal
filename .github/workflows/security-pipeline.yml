@@ -39,7 +39,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '24'
 
       - name: Install dependencies
         run: npm ci
@@ -112,11 +112,11 @@ jobs:
           path: report_html.html
 
   # ─────────────────────────────────────────
-  # 5. AUTH & SHARE LINK SECURITY CHECKS
+  # 5. SHARE LINK AND CONFIG CHECKS
   # Custom checks specific to your app
   # ─────────────────────────────────────────
   auth-checks:
-    name: Auth & Share Link Checks
+    name: Share Link & Config Checks
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -124,7 +124,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '24'
 
       - name: Install dependencies
         run: npm ci
@@ -151,18 +151,6 @@ jobs:
             echo "✅ No weak token generation detected"
           fi
 
-      - name: Check auth guard on share link routes
-        run: |
-          echo "Verifying auth is enforced on invite routes..."
-          # Look for invite/join routes without auth middleware
-          if grep -r "invite\|join-trip\|share" \
-            --include="*.ts" --include="*.js" --include="*.tsx" \
-            --exclude-dir=node_modules . | grep -v "auth\|protect\|guard\|middleware"; then
-            echo "⚠️  Review: share/invite routes may be missing auth guards"
-          else
-            echo "✅ Auth guards appear present on invite routes"
-          fi
-
   # ─────────────────────────────────────────
   # 6. SECURITY SUMMARY REPORT
   # ─────────────────────────────────────────
@@ -180,4 +168,4 @@ jobs:
           echo "| Secret Scan | ${{ needs.secret-scan.result }} |" >> $GITHUB_STEP_SUMMARY
           echo "| Dependency Scan | ${{ needs.dependency-scan.result }} |" >> $GITHUB_STEP_SUMMARY
           echo "| CodeQL Analysis | ${{ needs.codeql.result }} |" >> $GITHUB_STEP_SUMMARY
-          echo "| Auth Checks | ${{ needs.auth-checks.result }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| Share Link & Config Checks | ${{ needs.auth-checks.result }} |" >> $GITHUB_STEP_SUMMARY

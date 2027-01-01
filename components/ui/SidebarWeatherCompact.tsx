@@ -14,6 +14,7 @@ function WeatherIcon({ code, className }: { code: number; className?: string }) 
 
 export default function SidebarWeatherCompact({ tripId }: { tripId: string }) {
   const [forecast, setForecast] = useState<Forecast | null>(null)
+  const [partial, setPartial] = useState(false)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(false)
 
@@ -21,7 +22,7 @@ export default function SidebarWeatherCompact({ tripId }: { tripId: string }) {
     let cancelled = false
     fetch(`/api/trips/${tripId}/weather`)
       .then(r => r.json())
-      .then(d => { if (!cancelled) { setForecast(d.forecast ?? null); setLoading(false) } })
+      .then(d => { if (!cancelled) { setPartial(d.partial); setForecast(d.forecast ?? null); setLoading(false) } })
       .catch(() => { if (!cancelled) { setError(true); setLoading(false) } })
     return () => { cancelled = true }
   }, [tripId])
@@ -29,7 +30,7 @@ export default function SidebarWeatherCompact({ tripId }: { tripId: string }) {
   return (
     <div className="rounded-[3px] border px-3 py-3"
       style={{ borderColor: 'rgba(240,234,217,0.12)', background: 'rgba(240,234,217,0.05)' }}>
-      <div className="kicker mb-2" style={{ color: 'var(--ember-bright)' }}>Forecast</div>
+      <div className="kicker mb-2" style={{ color: 'var(--ember-bright)' }}>Forecast{partial && ' (partial)'}</div>
       {loading && <div className="text-xs animate-pulse" style={{ color: 'rgba(240,234,217,0.5)' }}>Loading…</div>}
       {error && <div className="text-xs" style={{ color: 'rgba(240,234,217,0.5)' }}>Forecast unavailable</div>}
       {!loading && !error && forecast?.days?.length ? (

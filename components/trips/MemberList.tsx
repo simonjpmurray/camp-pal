@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useRouter } from 'next/navigation'
 import Image from 'next/image'
 import { createClient } from '@/lib/supabase/client'
 import { Crown, X } from 'lucide-react'
@@ -45,7 +45,7 @@ function Avatar({ user, size = 'md' }: { user: { name: string; avatar_url: strin
 }
 
 export default function MemberList({ members, currentUserId, tripId, isCreator }: Props) {
-  const [localMembers, setLocalMembers] = useState(members)
+  const router = useRouter()
   const supabase = createClient()
 
   async function removeMember(userId: string) {
@@ -55,13 +55,14 @@ export default function MemberList({ members, currentUserId, tripId, isCreator }
       .delete()
       .eq('trip_id', tripId)
       .eq('user_id', userId)
+      .select('id').single()
     if (error) { alert(`Could not remove camper: ${error.message}`); return }
-    setLocalMembers(prev => prev.filter(m => m.users.id !== userId))
+    router.refresh()
   }
 
   return (
     <div className="space-y-2.5">
-      {localMembers.map(m => (
+      {members.map(m => (
         <div key={m.users.id} className="flex items-center gap-3">
           <Avatar user={m.users} />
           <div className="flex-1 min-w-0">
@@ -72,6 +73,7 @@ export default function MemberList({ members, currentUserId, tripId, isCreator }
           </div>
           {isCreator && m.users.id !== currentUserId && (
             <button
+              aria-label={`Remove ${m.users.name || "unnamed camper"} from this trip`}
               onClick={() => removeMember(m.users.id)}
               className="p-1.5 rounded-lg hover:bg-red-50 text-stone-300 hover:text-red-500 transition-colors"
             >

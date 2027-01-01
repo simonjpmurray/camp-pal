@@ -85,10 +85,13 @@ self.addEventListener('push', (event) => {
 // Notification click → open the relevant page
 self.addEventListener('notificationclick', (event) => {
   event.notification.close()
-  const url = event.notification.data?.url || '/dashboard'
+  let target
+  try { target = new URL(event.notification.data?.url || '/dashboard', self.location.origin) } catch { target = new URL('/dashboard', self.location.origin) }
+  if (target.origin !== self.location.origin) target = new URL('/dashboard', self.location.origin)
+  const url = target.href
   event.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(clients => {
-      const existing = clients.find(c => c.url.includes(url))
+      const existing = clients.find(c => c.url === url)
       if (existing) return existing.focus()
       return self.clients.openWindow(url)
     })
